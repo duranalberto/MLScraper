@@ -181,6 +181,11 @@ jobs:
     brand: apple
 
   - provider: az
+    job_id: Pokemon TCG
+    query: Pokemon TCG
+    seller: amazon_mx
+
+  - provider: az
     job_id: Randu MX catalogue
     seller: randu_mx
 

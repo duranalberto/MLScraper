@@ -34,3 +34,10 @@ Liverpool:
 
 PalacioDeHierro:
   CONCURRENCY_LIMIT: 2
+  FETCH_STRATEGY: browser
+  FETCH_TIMEOUT_SECONDS: 30
+  BROWSER_WAIT_SELECTOR: "div[data-cnstrc-item-section='Products']"
+  BROWSER_BLOCK_SELECTORS:
+    - "url*=/__cf_chl"
+    - "#challenge-running"
+    - "body:has-text('Verifica que eres un ser humano')"
