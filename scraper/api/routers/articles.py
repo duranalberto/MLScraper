@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+from datetime import datetime, timedelta
+
 from fastapi import APIRouter, HTTPException
 
 from scraper.api.deps import require_backend
@@ -9,9 +12,14 @@ from scraper.api.schemas import (
     ArticleAppearsInOut,
     ArticleDetailOut,
     ArticleHistoryEntryOut,
+    ArticlePreviewOut,
 )
+from utils.og_image import fetch_og_image
 
 router = APIRouter(prefix="/api/articles", tags=["articles"])
+
+_PREVIEW_SUCCESS_TTL = timedelta(days=30)
+_PREVIEW_FAILURE_TTL = timedelta(days=7)
 
 
 @router.get("/{article_id}", response_model=ArticleDetailOut)
@@ -58,3 +66,28 @@ def get_article(article_id: int) -> ArticleDetailOut:
             for row in appears_in
         ],
     )
+
+
+@router.get("/{article_id}/preview", response_model=ArticlePreviewOut)
+def get_article_preview(article_id: int) -> ArticlePreviewOut:
+    backend = require_backend()
+    article = backend.get_article(article_id)
+    if article is None:
+        raise HTTPException(status_code=404, detail=f"No article with id {article_id}.")
+
+    image_url, checked_at = backend.get_article_preview(article_id)
+    is_cache_hit = False
+    if checked_at is not None:
+        try:
+            checked_at_dt = datetime.fromisoformat(checked_at)
+            ttl = _PREVIEW_SUCCESS_TTL if image_url is not None else _PREVIEW_FAILURE_TTL
+            is_cache_hit = datetime.now() - checked_at_dt < ttl
+        except ValueError:
+            is_cache_hit = False
+
+    if is_cache_hit:
+        return ArticlePreviewOut(image_url=image_url)
+
+    image_url = asyncio.run(fetch_og_image(str(article["url"])))
+    backend.set_article_preview(article_id, image_url, checked_at=str(datetime.now()))
+    return ArticlePreviewOut(image_url=image_url)

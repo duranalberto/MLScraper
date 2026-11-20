@@ -27,5 +27,5 @@ repos:
       - id: trailing-whitespace
       - id: check-yaml
       - id: check-json
-        exclude: ^\.devcontainer/devcontainer\.json$
+        exclude: ^(\.devcontainer/devcontainer\.json|frontend/tsconfig(\..+)?\.json)$
       - id: check-toml

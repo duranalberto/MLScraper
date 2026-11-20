@@ -1,0 +1,309 @@
+import { test, expect, type Route, type WebSocketRoute } from '@playwright/test'
+import type {
+  ArticleDetailOut,
+  ArticlesPageOut,
+  JobDetailOut,
+  JobOut,
+  StoreDetailOut,
+  StoreOut,
+} from '../src/api/types'
+
+/**
+ * Task E2 — E2E click-through with Playwright.
+ *
+ * Nothing here talks to a real backend: every REST call is intercepted with
+ * `page.route` and fulfilled with fixture JSON matching the real response
+ * shapes in `src/api/types.ts`, and the job live-feed WebSocket
+ * (`/api/jobs/:searchId/stream`, see `src/hooks/useJobStream.ts`) is
+ * intercepted with `page.routeWebSocket` so a fake server can push one
+ * message mid-test.
+ */
+
+const STORE_KEY = 'az'
+const SEARCH_ID = 101
+const JOB_ID = 'job-1'
+const ARTICLE_ID = 555
+
+const stores: StoreOut[] = [
+  {
+    store_key: 'az',
+    display_name: 'Amazon',
+    is_enabled: true,
+    job_count: 1,
+    resolved_schedule_interval_seconds: 300,
+  },
+  {
+    store_key: 'ml',
+    display_name: 'Mercado Libre',
+    is_enabled: true,
+    job_count: 0,
+    resolved_schedule_interval_seconds: 600,
+  },
+  {
+    store_key: 'lv',
+    display_name: 'Liverpool',
+    is_enabled: true,
+    job_count: 0,
+    resolved_schedule_interval_seconds: 600,
+  },
+  {
+    store_key: 'ph',
+    display_name: 'Palacio de Hierro',
+    is_enabled: false,
+    job_count: 0,
+    resolved_schedule_interval_seconds: 600,
+  },
+]
+
+function storeDetail(overrides: Partial<StoreDetailOut> = {}): StoreDetailOut {
+  return {
+    store_key: 'az',
+    display_name: 'Amazon',
+    is_enabled: true,
+    job_count: 1,
+    resolved_schedule_interval_seconds: 300,
+    schedule_interval_seconds_override: null,
+    notification_rules: [],
+    ...overrides,
+  }
+}
+
+const jobsForStore: JobOut[] = [
+  {
+    search_id: SEARCH_ID,
+    provider: STORE_KEY,
+    job_id: JOB_ID,
+    query_text: 'Nintendo Switch',
+    last_status: 'ok',
+    article_count: 1,
+    resolved_schedule_interval_seconds: 300,
+  },
+]
+
+function jobDetail(overrides: Partial<JobDetailOut> = {}): JobDetailOut {
+  return {
+    search_id: SEARCH_ID,
+    provider: STORE_KEY,
+    job_id: JOB_ID,
+    query_text: 'Nintendo Switch',
+    last_status: 'ok',
+    article_count: 1,
+    resolved_schedule_interval_seconds: 300,
+    schedule_interval_seconds_override: null,
+    is_first_run: false,
+    last_synced_at: '2026-11-18T12:00:00Z',
+    notification_rules: [
+      {
+        event_type: 'new_item',
+        mode: 'off',
+        threshold_percent: null,
+        channel_kind: 'telegram',
+        channel_config: null,
+      },
+      {
+        event_type: 'price_drop',
+        mode: 'off',
+        threshold_percent: null,
+        channel_kind: 'telegram',
+        channel_config: null,
+      },
+    ],
+    ...overrides,
+  }
+}
+
+const jobResultsPage: ArticlesPageOut = {
+  items: [
+    {
+      article_id: ARTICLE_ID,
+      identifier: 'B000123',
+      title: 'Nintendo Switch OLED',
+      price: 299.99,
+      url: 'https://example.com/switch',
+      search_status: 'active',
+      first_seen_at: '2026-11-17T10:00:00Z',
+      last_seen_at: '2026-11-18T10:00:00Z',
+      previous_price: 319.99,
+      percent_change: -6.25,
+    },
+  ],
+  next_cursor: null,
+}
+
+const articleDetail: ArticleDetailOut = {
+  article_id: ARTICLE_ID,
+  provider: STORE_KEY,
+  identifier: 'B000123',
+  title: 'Nintendo Switch OLED',
+  price: 299.99,
+  initial_price: 349.99,
+  lowest_price: 289.99,
+  lowest_price_at: '2026-11-10T00:00:00Z',
+  highest_price: 349.99,
+  highest_price_at: '2026-11-01T00:00:00Z',
+  url: 'https://example.com/switch',
+  status: 'active',
+  created_at: '2026-11-01T00:00:00Z',
+  last_updated: '2026-11-18T10:00:00Z',
+  history: [{ recorded_at: '2026-11-10T00:00:00Z', title: null, price: 289.99 }],
+  appears_in: [
+    {
+      search_id: SEARCH_ID,
+      provider: STORE_KEY,
+      job_id: JOB_ID,
+      query_text: 'Nintendo Switch',
+      search_status: 'active',
+    },
+  ],
+}
+
+async function fulfillJson(route: Route, body: unknown, status = 200) {
+  await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
+}
+
+/** Registers the common read-only fixtures shared by the walkthrough flow. */
+async function mockReadRoutes(page: import('@playwright/test').Page) {
+  await page.route('**/api/stores', (route) => fulfillJson(route, stores))
+  await page.route('**/api/stores/az', (route) => fulfillJson(route, storeDetail()))
+  await page.route('**/api/stores/az/jobs', (route) => fulfillJson(route, jobsForStore))
+  await page.route(`**/api/jobs/${SEARCH_ID}`, (route) => fulfillJson(route, jobDetail()))
+  await page.route(`**/api/jobs/${SEARCH_ID}/results**`, (route) =>
+    fulfillJson(route, jobResultsPage),
+  )
+  await page.route(`**/api/articles/${ARTICLE_ID}`, (route) => fulfillJson(route, articleDetail))
+}
+
+test.describe('Home -> Store -> Job -> Article walkthrough', () => {
+  test('clicks through the real pages and renders fixture data at each stop', async ({
+    page,
+  }) => {
+    await mockReadRoutes(page)
+
+    await page.goto('/')
+    await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible()
+
+    // Home -> Store (NavRail also has an "Amazon" link, so scope to the
+    // StoreCard grid by its heading-bearing link).
+    await page.getByRole('heading', { name: 'Amazon' }).click()
+    await expect(page.getByRole('heading', { name: 'Amazon' })).toBeVisible()
+    await expect(page.getByTestId('store-resolved-schedule')).toHaveText('300s')
+
+    // Store -> Job
+    await page.getByRole('button', { name: 'Nintendo Switch' }).click()
+    await expect(page).toHaveURL(`/stores/${STORE_KEY}/jobs/${JOB_ID}`)
+    await expect(page.getByRole('heading', { name: 'Nintendo Switch' })).toBeVisible()
+
+    // Job results render from the fixture page.
+    await expect(page.getByText('Nintendo Switch OLED')).toBeVisible()
+    await expect(page.getByText('$299.99')).toBeVisible()
+
+    // The Job/FeedCard row only links out to the article's external `url`
+    // (see `ArticleRow` in `src/pages/Job.tsx`) — there's no in-app link to
+    // the article detail page yet, so navigate there directly instead.
+    await page.goto(`/articles/${ARTICLE_ID}`)
+    await expect(page.getByRole('heading', { name: 'Nintendo Switch OLED' })).toBeVisible()
+    await expect(page.getByText('$299.99', { exact: true })).toBeVisible()
+    await expect(page.getByText('History')).toBeVisible()
+    await expect(page.getByText('Tracked by')).toBeVisible()
+    await expect(page.getByText(/az.*Nintendo Switch/)).toBeVisible()
+  })
+})
+
+test.describe('Settings save round-trip', () => {
+  test('editing the schedule override on the Store page updates the resolved value', async ({
+    page,
+  }) => {
+    let override: number | null = null
+
+    await page.route('**/api/stores', (route) => fulfillJson(route, stores))
+    await page.route('**/api/stores/az/jobs', (route) => fulfillJson(route, jobsForStore))
+    await page.route('**/api/stores/az/settings', async (route) => {
+      expect(route.request().method()).toBe('PATCH')
+      const body = route.request().postDataJSON() as { schedule_interval_seconds?: number | null }
+      override = body.schedule_interval_seconds ?? null
+      await fulfillJson(
+        route,
+        storeDetail({
+          schedule_interval_seconds_override: override,
+          resolved_schedule_interval_seconds: override ?? 300,
+        }),
+      )
+    })
+    // GET is re-fetched after the PATCH invalidates the store query, so it
+    // must reflect whatever the PATCH mock just "saved".
+    await page.route('**/api/stores/az', (route) =>
+      fulfillJson(
+        route,
+        storeDetail({
+          schedule_interval_seconds_override: override,
+          resolved_schedule_interval_seconds: override ?? 300,
+        }),
+      ),
+    )
+
+    await page.goto(`/stores/${STORE_KEY}`)
+    await expect(page.getByTestId('store-resolved-schedule')).toHaveText('300s')
+
+    await page.getByRole('button', { name: 'Store settings' }).click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toBeVisible()
+
+    await dialog.getByRole('button', { name: 'Override' }).click()
+    const scheduleInput = dialog.getByLabel(/Seconds between scraper runs/)
+    await scheduleInput.fill('900')
+
+    await dialog.getByRole('button', { name: 'Save settings' }).click()
+
+    // Panel closes on a successful save (Store.tsx's settingsMutation.onSuccess).
+    await expect(dialog).not.toBeVisible()
+    // The displayed resolved value now reflects the PATCH response/refetch.
+    await expect(page.getByTestId('store-resolved-schedule')).toHaveText('900s')
+  })
+})
+
+test.describe('Live WebSocket message mid-session', () => {
+  test('a pushed new_element broadcast splices into the results list without a refetch', async ({
+    page,
+  }) => {
+    await mockReadRoutes(page)
+
+    let capturedWs: WebSocketRoute | null = null
+    await page.routeWebSocket(`**/api/jobs/${SEARCH_ID}/stream`, (ws) => {
+      capturedWs = ws
+    })
+
+    await page.goto(`/stores/${STORE_KEY}/jobs/${JOB_ID}`)
+    await expect(page.getByText('Nintendo Switch OLED')).toBeVisible()
+    await expect(page.getByText('Live', { exact: true })).toBeVisible()
+
+    await expect.poll(() => capturedWs).not.toBeNull()
+
+    // Real raw broadcast payload shape, per `src/lib/normalizeWsMessage.ts`'s
+    // doc comment (mirrors `Scrapper._broadcast` / `Motor._article_payload`).
+    const broadcast = {
+      broadcast_type: 'new_element',
+      identifier: 'B000999',
+      title: 'Nintendo Switch Joy-Con Pair',
+      price: 59.99,
+      url: 'https://example.com/joycon',
+      datetime: '2026-11-19T08:00:00Z',
+      status: 'active',
+      job_id: JOB_ID,
+      provider: STORE_KEY,
+      article_id: 777,
+      search_id: SEARCH_ID,
+      is_initial_scrape: false,
+    }
+
+    capturedWs!.send(JSON.stringify(broadcast))
+
+    // New row appears with no page reload/refetch.
+    await expect(page.getByText('Nintendo Switch Joy-Con Pair')).toBeVisible()
+    await expect(page.getByText('$59.99')).toBeVisible()
+    // The original row is still there too (splice-in, not a replace).
+    await expect(page.getByText('Nintendo Switch OLED')).toBeVisible()
+
+    // Batched live-region announcement (Job.tsx's ANNOUNCEMENT_BATCH_WINDOW_MS).
+    await expect(page.getByRole('status')).toHaveText('1 new result')
+  })
+})

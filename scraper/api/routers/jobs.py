@@ -6,6 +6,8 @@ paginated history, and the live WebSocket feed.
 
 from __future__ import annotations
 
+from typing import Optional
+
 from fastapi import APIRouter, HTTPException, Query, WebSocket, WebSocketDisconnect
 
 from scraper.api.deps import require_backend
@@ -45,6 +47,28 @@ def _job_out(backend: PersistenceBackend, search: SearchRecord) -> JobOut:
             search.provider, search.id
         ),
     )
+
+
+def _previous_price_and_change(
+    backend: PersistenceBackend, article_id: int, price: float
+) -> tuple[Optional[float], Optional[float]]:
+    """Derive ``(previous_price, percent_change)`` from the article's history.
+
+    ``article_history`` rows record the price as it was *before* each change,
+    so the most recent row with a non-null price is already the observation
+    strictly before the current ``price`` (title-only changes leave ``price``
+    null and are skipped).
+    """
+    for entry in backend.get_article_history(article_id):
+        previous_price = entry.get("price")
+        if previous_price is None:
+            continue
+        previous_price = float(previous_price)
+        if previous_price == 0:
+            return previous_price, None
+        percent_change = round((price - previous_price) / previous_price * 100, 1)
+        return previous_price, percent_change
+    return None, None
 
 
 def _notification_rules_out(provider: str, search_id: int) -> list[NotificationRuleOut]:
@@ -128,22 +152,26 @@ def get_job_results(
     backend = require_backend()
     _get_search_or_404(backend, search_id)
     rows, next_cursor = backend.list_search_articles_page(search_id, cursor=cursor, limit=limit)
-    return ArticlesPageOut(
-        items=[
+    items = []
+    for row in rows:
+        article_id = int(row["article_id"])
+        price = float(row["price"])
+        previous_price, percent_change = _previous_price_and_change(backend, article_id, price)
+        items.append(
             ArticleSummaryOut(
-                article_id=int(row["article_id"]),
+                article_id=article_id,
                 identifier=str(row["identifier"]),
                 title=str(row["title"]),
-                price=float(row["price"]),
+                price=price,
+                previous_price=previous_price,
+                percent_change=percent_change,
                 url=str(row["url"]),
                 search_status=str(row["search_status"]),
                 first_seen_at=str(row["first_seen_at"]),
                 last_seen_at=str(row["last_seen_at"]),
             )
-            for row in rows
-        ],
-        next_cursor=next_cursor,
-    )
+        )
+    return ArticlesPageOut(items=items, next_cursor=next_cursor)
 
 
 @router.websocket("/api/jobs/{search_id}/stream")

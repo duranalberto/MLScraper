@@ -791,6 +791,14 @@ class PersistenceBackend(Protocol):
         """Return ``article_history`` rows for ``article_id``, most recent first."""
         ...
 
+    def get_article_preview(self, article_id: int) -> tuple[str | None, str | None]:
+        """Return ``(preview_image_url, preview_checked_at)``, or ``(None, None)`` if unset."""
+        ...
+
+    def set_article_preview(self, article_id: int, image_url: str | None, checked_at: str) -> None:
+        """Persist the resolved (or failed, as ``None``) preview image and the check timestamp."""
+        ...
+
     def list_searches_for_article(self, article_id: int) -> list[dict[str, Any]]:
         """Return every search (with per-search status) that ``article_id`` appears in."""
         ...
@@ -942,6 +950,23 @@ class MySQLPersistenceBackend:
                     cursor.execute(
                         "ALTER TABLE searches ADD COLUMN schedule_interval_seconds INT DEFAULT NULL "
                         "COMMENT 'Job-level override; NULL inherits store/system default'"
+                    )
+                # Ensure the Open Graph preview image cache columns exist on upgrades.
+                cursor.execute("""
+                    SELECT COLUMN_NAME
+                    FROM information_schema.COLUMNS
+                    WHERE TABLE_SCHEMA = DATABASE()
+                      AND TABLE_NAME = 'articles'
+                      AND COLUMN_NAME = 'preview_image_url'
+                    """)
+                if cursor.fetchone() is None:
+                    cursor.execute(
+                        "ALTER TABLE articles ADD COLUMN preview_image_url TEXT DEFAULT NULL "
+                        "COMMENT 'Resolved og:image/twitter:image URL, NULL if unresolved'"
+                    )
+                    cursor.execute(
+                        "ALTER TABLE articles ADD COLUMN preview_checked_at VARCHAR(64) DEFAULT NULL "
+                        "COMMENT 'Timestamp of the last preview image resolution attempt'"
                     )
             self._schema_ensured = True
 
@@ -1759,6 +1784,26 @@ class MySQLPersistenceBackend:
             )
             return [dict(r) for r in cursor.fetchall()]
 
+    def get_article_preview(self, article_id: int) -> tuple[str | None, str | None]:
+        self.ensure_schema()
+        with self._transaction() as cursor:
+            cursor.execute(
+                "SELECT preview_image_url, preview_checked_at FROM articles WHERE id = %s",
+                (article_id,),
+            )
+            row = cursor.fetchone()
+            if not row:
+                return None, None
+            return row.get("preview_image_url"), row.get("preview_checked_at")
+
+    def set_article_preview(self, article_id: int, image_url: str | None, checked_at: str) -> None:
+        self.ensure_schema()
+        with self._transaction() as cursor:
+            cursor.execute(
+                "UPDATE articles SET preview_image_url = %s, preview_checked_at = %s WHERE id = %s",
+                (image_url, checked_at, article_id),
+            )
+
     def list_searches_for_article(self, article_id: int) -> list[dict[str, Any]]:
         self.ensure_schema()
         with self._transaction() as cursor:
@@ -1931,6 +1976,15 @@ class SQLitePersistenceBackend:
                 if "schedule_interval_seconds" not in existing_cols:
                     cursor.execute(
                         "ALTER TABLE searches ADD COLUMN schedule_interval_seconds INTEGER DEFAULT NULL"
+                    )
+                cursor.execute("PRAGMA table_info(articles)")
+                existing_article_cols = {row[1] for row in cursor.fetchall()}
+                if "preview_image_url" not in existing_article_cols:
+                    cursor.execute(
+                        "ALTER TABLE articles ADD COLUMN preview_image_url TEXT DEFAULT NULL"
+                    )
+                    cursor.execute(
+                        "ALTER TABLE articles ADD COLUMN preview_checked_at TEXT DEFAULT NULL"
                     )
             self._schema_ensured = True
 
@@ -2786,6 +2840,26 @@ class SQLitePersistenceBackend:
                 (article_id,),
             )
             return [dict(r) for r in cursor.fetchall()]
+
+    def get_article_preview(self, article_id: int) -> tuple[str | None, str | None]:
+        self.ensure_schema()
+        with self._transaction() as cursor:
+            cursor.execute(
+                "SELECT preview_image_url, preview_checked_at FROM articles WHERE id = ?",
+                (article_id,),
+            )
+            row = cursor.fetchone()
+            if not row:
+                return None, None
+            return row["preview_image_url"], row["preview_checked_at"]
+
+    def set_article_preview(self, article_id: int, image_url: str | None, checked_at: str) -> None:
+        self.ensure_schema()
+        with self._transaction() as cursor:
+            cursor.execute(
+                "UPDATE articles SET preview_image_url = ?, preview_checked_at = ? WHERE id = ?",
+                (image_url, checked_at, article_id),
+            )
 
     def list_searches_for_article(self, article_id: int) -> list[dict[str, Any]]:
         self.ensure_schema()

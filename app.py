@@ -13,6 +13,7 @@ from scraper.api.routers import stores as stores_router
 from scraper.jobs.loader import DEFAULT_CONFIG_PATH
 from scraper.runtime.orchestrator import Scrapper
 from scraper.runtime.url_preview import preview_job_url, supported_preview_providers
+from utils.spa_static import SPAStaticFiles
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -48,6 +49,20 @@ async def health():
     if scrapper is None or scrapper.health["status"] == "starting":
         raise HTTPException(status_code=503, detail="Scraper not yet initialised.")
     return scrapper.health
+
+
+# Serve the built frontend SPA (see https://fastapi.tiangolo.com/tutorial/frontend/).
+# Mounted last so explicit routes above (``/health``, the ``/api/...`` routers)
+# are matched first; Starlette checks routes/mounts in registration order.
+_FRONTEND_DIST = Path(__file__).parent / "frontend" / "dist"
+if _FRONTEND_DIST.is_dir():
+    app.mount("/", SPAStaticFiles(directory=_FRONTEND_DIST, html=True), name="spa")
+else:
+    logger.warning(
+        "Frontend build not found at %s; running API-only (run `npm run build` "
+        "in frontend/ to serve the SPA).",
+        _FRONTEND_DIST,
+    )
 
 
 def _build_parser() -> ArgumentParser:

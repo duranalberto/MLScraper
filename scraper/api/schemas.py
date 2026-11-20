@@ -73,6 +73,8 @@ class ArticleSummaryOut(BaseModel):
     identifier: str
     title: str
     price: float
+    previous_price: Optional[float] = None
+    percent_change: Optional[float] = None
     url: str
     search_status: str
     first_seen_at: str
@@ -96,6 +98,10 @@ class ArticleHistoryEntryOut(BaseModel):
     recorded_at: str
     title: Optional[str] = None
     price: Optional[float] = None
+
+
+class ArticlePreviewOut(BaseModel):
+    image_url: Optional[str] = None
 
 
 class ArticleDetailOut(BaseModel):

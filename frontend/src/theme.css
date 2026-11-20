@@ -1,0 +1,76 @@
+@import 'tailwindcss';
+
+/* Design tokens: dark is the default theme, light is a separately-tuned
+   palette (not an inversion). The light palette overrides these same custom
+   properties under [data-theme="light"] on <html>, which Tailwind's
+   generated utilities below pick up automatically. */
+:root {
+  --bg: #0c0c10;
+  --surface: #15151b;
+  --surface-2: #1c1c23;
+  --border: #262630;
+  --border-strong: #34343f;
+  --fg: #eceef2;
+  --muted: #a7a8b2;
+  --faint: #86878f;
+  --accent: #4c8dff;
+  --accent-fg: #0c0c10;
+  --accent-soft: #152138;
+  --ok: #3ecf8e;
+  --warn: #e3a53c;
+  --danger: #ef5a5a;
+
+  color-scheme: dark;
+}
+
+:root[data-theme='light'] {
+  --bg: #f7f7f8;
+  --surface: #ffffff;
+  --surface-2: #f1f1f3;
+  --border: #e3e4e8;
+  --border-strong: #cfd0d6;
+  --fg: #15161a;
+  --muted: #52545b;
+  --faint: #6a6c73;
+  --accent: #1e4fd1;
+  --accent-fg: #ffffff;
+  --accent-soft: #e9f0ff;
+  --ok: #15803d;
+  --warn: #b45309;
+  --danger: #b91c1c;
+
+  color-scheme: light;
+}
+
+@theme {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-soft: var(--accent-soft);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-danger: var(--danger);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: 'Inter', system-ui, 'Segoe UI', Roboto, sans-serif;
+  background-color: var(--bg);
+  color: var(--fg);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 
@@ -149,6 +150,80 @@ class JobsApiTests(ApiTestCase):
         self.assertEqual(len(seen_ids), 5)
         self.assertEqual(len(set(seen_ids)), 5)  # no duplicates across pages
 
+    def test_results_report_previous_price_and_percent_change(self) -> None:
+        search_id = self._make_job()
+        article_id, _, _ = self.backend.insert_or_get_article(
+            provider="az",
+            identifier="ASIN-DROP",
+            title="Dropping Item",
+            price=100.0,
+            initial_price=100.0,
+            lowest_price=100.0,
+            lowest_price_at=None,
+            highest_price=100.0,
+            highest_price_at=None,
+            url="https://example.test/drop",
+            status="active",
+            hold_misses=0,
+            created_at="2026-01-01T00:00:00Z",
+            last_updated="2026-01-01T00:00:00Z",
+            last_fetched_epoch=0.0,
+            search_id=search_id,
+            search_status="active",
+            search_hold_misses=0,
+        )
+        # Record a price change: the history row stores the OLD price (100.0)
+        # and the article's current price becomes 85.0 (a 15% drop).
+        self.backend.cas_update_article(
+            article_id=article_id,
+            new_title="Dropping Item",
+            new_price=85.0,
+            lowest_price=85.0,
+            lowest_price_at="2026-01-02T00:00:00Z",
+            highest_price=100.0,
+            highest_price_at="2026-01-01T00:00:00Z",
+            url="https://example.test/drop",
+            status="active",
+            hold_misses=0,
+            last_updated="2026-01-02T00:00:00Z",
+            last_fetched_epoch=1.0,
+            history_entry={"datetime": "2026-01-01T00:00:00Z", "price": 100.0},
+        )
+
+        single_article_id, _, _ = self.backend.insert_or_get_article(
+            provider="az",
+            identifier="ASIN-ONLY-ONE",
+            title="Single Observation Item",
+            price=50.0,
+            initial_price=50.0,
+            lowest_price=50.0,
+            lowest_price_at=None,
+            highest_price=50.0,
+            highest_price_at=None,
+            url="https://example.test/only-one",
+            status="active",
+            hold_misses=0,
+            created_at="2026-01-01T00:00:00Z",
+            last_updated="2026-01-01T00:00:00Z",
+            last_fetched_epoch=0.0,
+            search_id=search_id,
+            search_status="active",
+            search_hold_misses=0,
+        )
+
+        response = self.client.get(f"/api/jobs/{search_id}/results", params={"limit": 10})
+        self.assertEqual(response.status_code, 200)
+        items = {row["article_id"]: row for row in response.json()["items"]}
+
+        dropped = items[article_id]
+        self.assertEqual(dropped["price"], 85.0)
+        self.assertEqual(dropped["previous_price"], 100.0)
+        self.assertEqual(dropped["percent_change"], -15.0)
+
+        single = items[single_article_id]
+        self.assertIsNone(single["previous_price"])
+        self.assertIsNone(single["percent_change"])
+
 
 class ArticlesApiTests(ApiTestCase):
     def test_article_detail_includes_history_and_appears_in(self) -> None:
@@ -208,6 +283,86 @@ class ArticlesApiTests(ApiTestCase):
     def test_article_detail_404_for_unknown_id(self) -> None:
         response = self.client.get("/api/articles/9999")
         self.assertEqual(response.status_code, 404)
+
+    def test_article_preview_404_for_unknown_id(self) -> None:
+        response = self.client.get("/api/articles/9999/preview")
+        self.assertEqual(response.status_code, 404)
+
+    def test_article_preview_cache_miss_resolves_and_persists(self) -> None:
+        search = self.backend.upsert_search(
+            provider="az", job_id="job-1", storage_path="az/job-1.json"
+        )
+        article_id, _, _ = self.backend.insert_or_get_article(
+            provider="az",
+            identifier="ASIN1",
+            title="Title",
+            price=100.0,
+            initial_price=100.0,
+            lowest_price=100.0,
+            lowest_price_at=None,
+            highest_price=100.0,
+            highest_price_at=None,
+            url="https://example.test/item",
+            status="active",
+            hold_misses=0,
+            created_at="2026-01-01T00:00:00Z",
+            last_updated="2026-01-01T00:00:00Z",
+            last_fetched_epoch=0.0,
+            search_id=search.id,
+            search_status="active",
+            search_hold_misses=0,
+        )
+
+        mock_fetch = AsyncMock(return_value="https://example.test/og.jpg")
+        with patch("scraper.api.routers.articles.fetch_og_image", mock_fetch):
+            response = self.client.get(f"/api/articles/{article_id}/preview")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["image_url"], "https://example.test/og.jpg")
+        mock_fetch.assert_awaited_once()
+
+        image_url, checked_at = self.backend.get_article_preview(article_id)
+        self.assertEqual(image_url, "https://example.test/og.jpg")
+        self.assertIsNotNone(checked_at)
+
+    def test_article_preview_cache_hit_does_not_refetch(self) -> None:
+        search = self.backend.upsert_search(
+            provider="az", job_id="job-2", storage_path="az/job-2.json"
+        )
+        article_id, _, _ = self.backend.insert_or_get_article(
+            provider="az",
+            identifier="ASIN2",
+            title="Title",
+            price=100.0,
+            initial_price=100.0,
+            lowest_price=100.0,
+            lowest_price_at=None,
+            highest_price=100.0,
+            highest_price_at=None,
+            url="https://example.test/item2",
+            status="active",
+            hold_misses=0,
+            created_at="2026-01-01T00:00:00Z",
+            last_updated="2026-01-01T00:00:00Z",
+            last_fetched_epoch=0.0,
+            search_id=search.id,
+            search_status="active",
+            search_hold_misses=0,
+        )
+
+        first_mock = AsyncMock(return_value="https://example.test/first.jpg")
+        with patch("scraper.api.routers.articles.fetch_og_image", first_mock):
+            first_response = self.client.get(f"/api/articles/{article_id}/preview")
+        self.assertEqual(first_response.status_code, 200)
+        self.assertEqual(first_response.json()["image_url"], "https://example.test/first.jpg")
+
+        second_mock = AsyncMock(return_value="https://example.test/second.jpg")
+        with patch("scraper.api.routers.articles.fetch_og_image", second_mock):
+            second_response = self.client.get(f"/api/articles/{article_id}/preview")
+
+        self.assertEqual(second_response.status_code, 200)
+        self.assertEqual(second_response.json()["image_url"], "https://example.test/first.jpg")
+        second_mock.assert_not_awaited()
 
 
 class JobStreamWebSocketTests(ApiTestCase):
