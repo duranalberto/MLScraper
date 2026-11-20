@@ -22,10 +22,11 @@ class TelegramObserver:
 
     async def notify(self, event: NotificationEvent) -> None:
         """Send ``event`` to Telegram according to its ``event_type``."""
+        chat_id = (event.channel_config or {}).get("chat_id")
         if event.event_type is NotificationEventType.NEW_ELEMENT:
-            await send_new_to_telegram(event.element)
+            await send_new_to_telegram(event.element, chat_id=chat_id)
         elif event.event_type is NotificationEventType.PRICE_DROP:
-            await send_price_drop_to_telegram(event.element)
+            await send_price_drop_to_telegram(event.element, chat_id=chat_id)
 
 
 class TelegramNotifier(NotificationDispatcher):

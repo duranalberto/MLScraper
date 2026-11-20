@@ -7,6 +7,9 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from uvicorn import run as uvicorn_run
 
+from scraper.api.routers import articles as articles_router
+from scraper.api.routers import jobs as jobs_router
+from scraper.api.routers import stores as stores_router
 from scraper.jobs.loader import DEFAULT_CONFIG_PATH
 from scraper.runtime.orchestrator import Scrapper
 from scraper.runtime.url_preview import preview_job_url, supported_preview_providers
@@ -30,6 +33,9 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
+app.include_router(stores_router.router)
+app.include_router(jobs_router.router)
+app.include_router(articles_router.router)
 
 
 @app.get("/health")

@@ -1,0 +1,18 @@
+# System-level notification rule defaults (read once at startup).
+#
+# One rule per event type. `mode` is one of:
+#   off       - never notify this channel for this event type
+#   always    - notify on every occurrence
+#   threshold - only for price_drop: notify when the drop is >= threshold_percent
+#
+# A store or an individual job can override any of these at runtime via the
+# API; those overrides live in the database (store_notification_rules /
+# job_notification_rules), not here. The live website feed always shows
+# every scrape result regardless of these rules - "off" only controls
+# whether a message is pushed to the notification channel (e.g. Telegram).
+rules:
+  new_item:
+    mode: always
+  price_drop:
+    mode: threshold
+    threshold_percent: 14

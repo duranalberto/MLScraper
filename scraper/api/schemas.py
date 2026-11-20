@@ -1,0 +1,117 @@
+"""Pydantic request/response models for the stores/jobs/articles API."""
+
+from __future__ import annotations
+
+from typing import Any, Optional
+
+from pydantic import BaseModel
+
+NOTIFICATION_EVENT_TYPES = ("new_item", "price_drop")
+
+
+class NotificationRuleOut(BaseModel):
+    event_type: str
+    mode: str
+    threshold_percent: Optional[float] = None
+    channel_kind: str = "telegram"
+    channel_config: Optional[dict[str, Any]] = None
+
+
+class NotificationRuleIn(BaseModel):
+    event_type: str
+    mode: str
+    threshold_percent: Optional[float] = None
+    channel_kind: str = "telegram"
+    channel_config: Optional[dict[str, Any]] = None
+    is_enabled: bool = True
+
+
+class SettingsIn(BaseModel):
+    """PATCH body for a store's or a job's settings.
+
+    A field left out of the request body is untouched. Passing
+    ``schedule_interval_seconds: null`` explicitly clears that override (so
+    the level falls back to its parent in the hierarchy).
+    """
+
+    schedule_interval_seconds: Optional[int] = None
+    notification_rules: Optional[list[NotificationRuleIn]] = None
+
+
+class StoreOut(BaseModel):
+    store_key: str
+    display_name: str
+    is_enabled: bool
+    job_count: int
+    resolved_schedule_interval_seconds: float
+
+
+class StoreDetailOut(StoreOut):
+    schedule_interval_seconds_override: Optional[int] = None
+    notification_rules: list[NotificationRuleOut]
+
+
+class JobOut(BaseModel):
+    search_id: int
+    provider: str
+    job_id: str
+    query_text: Optional[str] = None
+    last_status: Optional[str] = None
+    article_count: int
+    resolved_schedule_interval_seconds: float
+
+
+class JobDetailOut(JobOut):
+    schedule_interval_seconds_override: Optional[int] = None
+    is_first_run: bool
+    last_synced_at: Optional[str] = None
+    notification_rules: list[NotificationRuleOut]
+
+
+class ArticleSummaryOut(BaseModel):
+    article_id: int
+    identifier: str
+    title: str
+    price: float
+    url: str
+    search_status: str
+    first_seen_at: str
+    last_seen_at: str
+
+
+class ArticlesPageOut(BaseModel):
+    items: list[ArticleSummaryOut]
+    next_cursor: Optional[str] = None
+
+
+class ArticleAppearsInOut(BaseModel):
+    search_id: int
+    provider: str
+    job_id: str
+    query_text: Optional[str] = None
+    search_status: str
+
+
+class ArticleHistoryEntryOut(BaseModel):
+    recorded_at: str
+    title: Optional[str] = None
+    price: Optional[float] = None
+
+
+class ArticleDetailOut(BaseModel):
+    article_id: int
+    provider: str
+    identifier: str
+    title: str
+    price: float
+    initial_price: float
+    lowest_price: float
+    lowest_price_at: Optional[str] = None
+    highest_price: float
+    highest_price_at: Optional[str] = None
+    url: str
+    status: str
+    created_at: str
+    last_updated: Optional[str] = None
+    history: list[ArticleHistoryEntryOut]
+    appears_in: list[ArticleAppearsInOut]

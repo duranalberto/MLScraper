@@ -23,14 +23,13 @@ from enum import Enum
 import logging
 from typing import Any, Awaitable, Callable, Optional, Protocol, Sequence, runtime_checkable
 
+from shared.settings.resolver import SettingsResolver, get_settings_resolver
 from utils.db import (
     NotificationEventRecord,
     PersistenceBackend,
     get_persistence_backend,
     run_db_async,
 )
-
-PRICE_DROP_THRESHOLD_PERCENT = -14.0
 
 
 class NotificationEventType(str, Enum):
@@ -48,10 +47,14 @@ class NotificationEvent:
         event_type: Whether the event represents a new listing or a price drop.
         element: Enriched article dictionary containing motor context and, for
             price drops, ``previous_price``, ``new_price``, and ``percent_change``.
+        channel_config: Resolved per-store/per-job channel routing (e.g. an
+            overridden Telegram ``chat_id``) from the matching notification
+            rule, or ``None`` to use the channel's own default.
     """
 
     event_type: NotificationEventType
     element: dict[str, Any]
+    channel_config: Optional[dict[str, Any]] = None
 
 
 @runtime_checkable
@@ -87,20 +90,39 @@ def evaluate_notification_event(
     broadcast_type: str,
     element: dict[str, Any],
     logger: logging.Logger,
+    resolver: SettingsResolver | None = None,
 ) -> NotificationEvent | None:
-    """Evaluate domain rules for a raw scrape broadcast and return an event if actionable.
+    """Evaluate the resolved notification rule for a raw scrape broadcast.
+
+    The applicable rule (``off`` / ``always`` / ``threshold``) comes from the
+    system -> store -> job override hierarchy (see
+    ``shared/settings/resolver.py``), keyed by the element's ``provider``
+    (store key) and ``search_id`` (job id), both already stamped onto the
+    payload by `Motor._article_payload`.
 
     Args:
         broadcast_type: Raw broadcast identifier (``"new_element"`` or ``"is_updated"``).
         element: Serialized article payload enriched with motor context.
         logger: Logger used for domain event and diagnostic logging.
+        resolver: Settings resolver to use; defaults to the process-wide singleton.
 
     Returns:
         A ``NotificationEvent`` when the event should be sent to observers, or
-        ``None`` when filtered out by domain rules.
+        ``None`` when filtered out by the resolved rule. ``None`` here only
+        means "don't push a notification" — the live website feed shows every
+        scrape result regardless of this rule.
     """
+    resolver = resolver or get_settings_resolver()
+    store_key = str(element.get("provider") or "")
+    raw_search_id = element.get("search_id")
+    search_id = int(raw_search_id) if raw_search_id and int(raw_search_id) > 0 else None
+
     if broadcast_type == "new_element":
         if element.get("is_initial_scrape", False):
+            return None
+
+        rule = resolver.get_notification_rule(store_key, search_id, "new_item")
+        if rule.mode == "off":
             return None
 
         logger.info(
@@ -113,6 +135,7 @@ def evaluate_notification_event(
         return NotificationEvent(
             event_type=NotificationEventType.NEW_ELEMENT,
             element=dict(element),
+            channel_config=rule.channel_config,
         )
 
     if broadcast_type == "is_updated":
@@ -134,24 +157,36 @@ def evaluate_notification_event(
             return None
 
         percent_change = ((new_value - last_value) / abs(last_value)) * 100
+        if percent_change >= 0:
+            return None  # Not a drop at all.
 
-        if percent_change <= PRICE_DROP_THRESHOLD_PERCENT:
-            element["percent_change"] = f"{abs(percent_change):.2f}"
-            element["previous_price"] = last_value
-            element["new_price"] = new_value
-            logger.info(
-                "PRICE DROP: %s | $%.2f -> $%.2f (%s%%) — %s",
-                element.get("title"),
-                last_value,
-                new_value,
-                element["percent_change"],
-                element.get("url"),
+        rule = resolver.get_notification_rule(store_key, search_id, "price_drop")
+        if rule.mode == "off":
+            return None
+        if rule.mode == "threshold":
+            threshold_percent = (
+                rule.threshold_percent if rule.threshold_percent is not None else 0.0
             )
-            return NotificationEvent(
-                event_type=NotificationEventType.PRICE_DROP,
-                element=dict(element),
-            )
-        return None
+            if percent_change > -threshold_percent:
+                return None
+        # mode == "always": any decrease qualifies.
+
+        element["percent_change"] = f"{abs(percent_change):.2f}"
+        element["previous_price"] = last_value
+        element["new_price"] = new_value
+        logger.info(
+            "PRICE DROP: %s | $%.2f -> $%.2f (%s%%) — %s",
+            element.get("title"),
+            last_value,
+            new_value,
+            element["percent_change"],
+            element.get("url"),
+        )
+        return NotificationEvent(
+            event_type=NotificationEventType.PRICE_DROP,
+            element=dict(element),
+            channel_config=rule.channel_config,
+        )
 
     logger.warning("Unknown broadcast_type '%s' — ignored.", broadcast_type)
     return None
@@ -174,6 +209,7 @@ class NotificationDispatcher:
         observers: Sequence[NotificationObserver] = (),
         max_queue_size: int = 0,
         backend: PersistenceBackend | None = None,
+        resolver: SettingsResolver | None = None,
     ) -> None:
         self.logger = logger
         self._observers: list[NotificationObserver] = list(observers)
@@ -182,6 +218,7 @@ class NotificationDispatcher:
         )
         self._worker_task: asyncio.Task[None] | None = None
         self._backend = backend
+        self._resolver = resolver
 
     @property
     def observers(self) -> tuple[NotificationObserver, ...]:
@@ -271,6 +308,7 @@ class NotificationDispatcher:
             broadcast_type=broadcast_type,
             element=element,
             logger=self.logger,
+            resolver=self._resolver,
         )
         if event is None or not self._observers:
             return
@@ -359,6 +397,7 @@ async def broadcast(
     send_new: Callable[[dict], Awaitable[None]],
     send_price_drop: Callable[[dict], Awaitable[None]],
     logger: logging.Logger,
+    resolver: SettingsResolver | None = None,
 ) -> None:
     """Route a raw broadcast event to ``send_new`` or ``send_price_drop`` callbacks."""
     observer = CallableNotificationObserver(
@@ -369,6 +408,7 @@ async def broadcast(
         broadcast_type=broadcast_type,
         element=element,
         logger=logger,
+        resolver=resolver,
     )
     if event is not None:
         await observer.notify(event)
@@ -379,6 +419,7 @@ async def broadcast_new_element(
     *,
     send_new: Callable[[dict], Awaitable[None]],
     logger: logging.Logger,
+    resolver: SettingsResolver | None = None,
 ) -> None:
     """Send new-item notifications after the initial scrape baseline exists.
 
@@ -388,11 +429,13 @@ async def broadcast_new_element(
             job's first successful scrape and is intentionally silenced.
         send_new: Async callback that dispatches the new-item notification.
         logger: Logger used for notification routing diagnostics.
+        resolver: Settings resolver to use; defaults to the process-wide singleton.
     """
     event = evaluate_notification_event(
         broadcast_type="new_element",
         element=element,
         logger=logger,
+        resolver=resolver,
     )
     if event is not None:
         await send_new(element)
@@ -403,12 +446,14 @@ async def broadcast_is_updated(
     *,
     send_price_drop: Callable[[dict], Awaitable[None]],
     logger: logging.Logger,
+    resolver: SettingsResolver | None = None,
 ) -> None:
-    """Evaluate an updated article for a significant price drop and notify."""
+    """Evaluate an updated article for a qualifying price drop and notify."""
     event = evaluate_notification_event(
         broadcast_type="is_updated",
         element=element,
         logger=logger,
+        resolver=resolver,
     )
     if event is not None:
         await send_price_drop(element)

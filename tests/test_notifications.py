@@ -11,9 +11,13 @@ from scraper.runtime.notifications import (
     broadcast,
     broadcast_is_updated,
     broadcast_new_element,
+    evaluate_notification_event,
     parse_price,
 )
 from scraper.runtime.telegram_notifications import TelegramNotifier, TelegramObserver
+from shared.config.notifications import NotificationDefaults, NotificationRuleDefault
+from shared.config.scheduling import SchedulingDefaults
+from shared.settings.resolver import SettingsResolver
 
 
 class ParsePriceTests(unittest.TestCase):
@@ -169,6 +173,138 @@ class PriceDropBroadcastTests(unittest.IsolatedAsyncioTestCase):
         )
 
         send_price_drop.assert_not_awaited()
+
+
+def make_resolver(backend=None) -> SettingsResolver:
+    return SettingsResolver(
+        backend=backend,
+        scheduling_defaults=SchedulingDefaults(default_interval_seconds=400),
+        notification_defaults=NotificationDefaults(
+            rules={
+                "new_item": NotificationRuleDefault(mode="always"),
+                "price_drop": NotificationRuleDefault(mode="threshold", threshold_percent=14),
+            }
+        ),
+    )
+
+
+class RuleDrivenEvaluationTests(unittest.TestCase):
+    """evaluate_notification_event honors the resolved per-store/per-job rule."""
+
+    def test_new_item_mode_off_is_silent_but_not_due_to_initial_scrape(self) -> None:
+        from utils.db import SQLitePersistenceBackend
+
+        backend = SQLitePersistenceBackend(":memory:")
+        backend.upsert_store("az", display_name="Amazon")
+        backend.upsert_store_notification_rule("az", "new_item", mode="off")
+        resolver = make_resolver(backend=backend)
+        logger = Mock()
+
+        event = evaluate_notification_event(
+            broadcast_type="new_element",
+            element={"provider": "az", "title": "New arrival", "is_initial_scrape": False},
+            logger=logger,
+            resolver=resolver,
+        )
+
+        self.assertIsNone(event)
+
+    def test_new_item_mode_always_emits_with_resolved_channel_config(self) -> None:
+        from utils.db import SQLitePersistenceBackend
+
+        backend = SQLitePersistenceBackend(":memory:")
+        backend.upsert_store("az", display_name="Amazon")
+        backend.upsert_store_notification_rule(
+            "az", "new_item", mode="always", channel_config={"chat_id": "999"}
+        )
+        resolver = make_resolver(backend=backend)
+        logger = Mock()
+
+        event = evaluate_notification_event(
+            broadcast_type="new_element",
+            element={"provider": "az", "title": "New arrival", "is_initial_scrape": False},
+            logger=logger,
+            resolver=resolver,
+        )
+
+        self.assertIsNotNone(event)
+        assert event is not None
+        self.assertEqual(event.channel_config, {"chat_id": "999"})
+
+    def test_price_drop_mode_always_emits_even_below_default_threshold(self) -> None:
+        from utils.db import SQLitePersistenceBackend
+
+        backend = SQLitePersistenceBackend(":memory:")
+        backend.upsert_store("az", display_name="Amazon")
+        backend.upsert_store_notification_rule("az", "price_drop", mode="always")
+        resolver = make_resolver(backend=backend)
+        logger = Mock()
+
+        event = evaluate_notification_event(
+            broadcast_type="is_updated",
+            element={
+                "provider": "az",
+                "title": "Small drop",
+                "price": 99.0,
+                "history": [{"price": 100.0, "datetime": "2026-01-01"}],
+            },
+            logger=logger,
+            resolver=resolver,
+        )
+
+        self.assertIsNotNone(event)
+        assert event is not None
+        self.assertEqual(event.event_type, NotificationEventType.PRICE_DROP)
+
+    def test_price_drop_mode_off_is_silent(self) -> None:
+        from utils.db import SQLitePersistenceBackend
+
+        backend = SQLitePersistenceBackend(":memory:")
+        backend.upsert_store("az", display_name="Amazon")
+        backend.upsert_store_notification_rule("az", "price_drop", mode="off")
+        resolver = make_resolver(backend=backend)
+        logger = Mock()
+
+        event = evaluate_notification_event(
+            broadcast_type="is_updated",
+            element={
+                "provider": "az",
+                "title": "Huge drop",
+                "price": 10.0,
+                "history": [{"price": 100.0, "datetime": "2026-01-01"}],
+            },
+            logger=logger,
+            resolver=resolver,
+        )
+
+        self.assertIsNone(event)
+
+    def test_job_rule_overrides_store_rule(self) -> None:
+        from utils.db import SQLitePersistenceBackend
+
+        backend = SQLitePersistenceBackend(":memory:")
+        backend.upsert_store("az", display_name="Amazon")
+        backend.upsert_store_notification_rule("az", "new_item", mode="off")
+        search = backend.upsert_search(
+            provider="az", job_id="job-1", storage_path="amazon/job-1.json"
+        )
+        backend.upsert_job_notification_rule(search.id, "new_item", mode="always")
+        resolver = make_resolver(backend=backend)
+        logger = Mock()
+
+        event = evaluate_notification_event(
+            broadcast_type="new_element",
+            element={
+                "provider": "az",
+                "search_id": search.id,
+                "title": "New arrival",
+                "is_initial_scrape": False,
+            },
+            logger=logger,
+            resolver=resolver,
+        )
+
+        self.assertIsNotNone(event)
 
 
 class NotificationDispatcherQueueAndObserverTests(unittest.IsolatedAsyncioTestCase):

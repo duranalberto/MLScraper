@@ -103,8 +103,61 @@ Controls scheduler-level backoff policy:
 - `BACKOFF_MAX`: maximum scheduler backoff after repeated provider loop errors.
 
 Provider concurrency is configured with `CONCURRENCY_LIMIT` in
-`config/motors.yaml`. The current scrape cycle sleep is set in
-`Scrapper.sleep_time`.
+`config/motors.yaml`. Per-job **scheduling frequency** (how often a search
+runs) is a separate concern, covered in
+[Scheduling and notification overrides](#scheduling-and-notification-overrides)
+below.
+
+## Scheduling and notification overrides
+
+Two settings can be customized per **system** (factory default), per
+**store**, and per **job** (search), with the more specific level winning:
+job override > store override > system default.
+
+- **Scheduling frequency**: how often a job's search re-runs.
+- **Notification rules**: whether a `new_item` or `price_drop` event pushes a
+  message to a channel (e.g. Telegram), and under what condition.
+
+System defaults are read once at startup from two new YAML files and are
+meant to be edited by whoever operates the service, then deployed/restarted
+like any other config file:
+
+- `config/scheduling.yaml`: `default_interval_seconds` plus an optional
+  per-store `stores:` map (seconds). See `shared/config/scheduling.py`.
+- `config/notifications.yaml`: one rule per event type (`new_item`,
+  `price_drop`), each with a `mode` (`off` | `always` | `threshold`) and, for
+  `threshold`, a `threshold_percent`. See `shared/config/notifications.py`.
+
+Store- and job-level **overrides** are *not* in YAML — they live in the
+database (`stores`, `searches.schedule_interval_seconds`,
+`store_notification_rules`, `job_notification_rules`; see
+[DATA_MODEL.md](DATA_MODEL.md)) because the website's settings panels read
+and write them live, and a database is the safe place for concurrent writes
+that must persist across restarts. This is why every endpoint below
+`/health` requires a database persistence backend — see [API.md](API.md).
+
+The backend is selected by environment variables read in
+`utils/db.py::DatabaseConfig.from_env()`: `PERSISTENCE_BACKEND`
+(`auto` | `mysql` | `sqlite` | `none`, default `auto`), and for MySQL
+`DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`; for `sqlite`,
+`SQLITE_DB_PATH` (default `:memory:`). `auto` uses MySQL when reachable,
+otherwise falls back to the legacy per-job JSON files under `DATA_PATH` —
+in that fallback mode the override hierarchy still works for the
+*scheduler* (system/store/job resolution degrades gracefully to system
+defaults with no store/job rows to read), but the new API endpoints need an
+actual database to query, so they return `503` until one is configured.
+
+All three levels are resolved by `shared/settings/resolver.py::SettingsResolver`,
+which both the scheduler (`scraper/runtime/orchestrator.py`) and the API read
+from. Any write to a store/job override must call
+`SettingsResolver.invalidate_store`/`invalidate_job` afterwards (the API
+routers already do this) so the in-process cache picks up the new value.
+
+"Silent" notifications (e.g. a job that should show new items on the website
+but never ping Telegram) are simply `mode: off` for that job's `new_item`
+rule — the live WebSocket feed (`/api/jobs/{search_id}/stream`) always shows
+every scrape result regardless of notification rules; `mode` only controls
+whether a channel message is sent.
 
 ## Telegram
 
@@ -123,6 +176,13 @@ Then fill in:
 
 When the file is missing or blank, the app logs a warning and notifications are
 disabled without crashing the service.
+
+`api_token` and the default `chat_id` are the one global secret/destination
+and are never exposed through the API. A store or job notification rule can
+still route to a *different* chat by setting `channel_config: {"chat_id":
+"..."}` on that rule (see `PATCH /api/stores/{store_key}/settings` and
+`PATCH /api/jobs/{search_id}/settings` in [API.md](API.md)) — the same bot
+token is reused to send to that chat.
 
 ## Data Path
 

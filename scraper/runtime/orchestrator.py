@@ -10,6 +10,7 @@ import logging
 from time import gmtime, strftime, time
 from typing import Any, Sequence
 
+from scraper.api.websocket import JobStreamHub, get_job_stream_hub
 from scraper.jobs.generator import get_motors
 from scraper.runtime.config import RuntimeConfig, load_runtime_config
 from scraper.runtime.notifications import NotificationDispatcher, NotificationObserver
@@ -27,9 +28,16 @@ from scraper.runtime.provider_runtime import (
 from scraper.runtime.telegram_notifications import TelegramNotifier
 from shared.scraping.fetchers import close_fetchers
 from shared.scraping.motor import Motor
+from shared.settings.resolver import SettingsResolver, get_settings_resolver
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
+
+# Scheduler poll granularity. Not user-configurable: each job's own cadence
+# comes from SettingsResolver.get_schedule_interval (system -> store -> job
+# override hierarchy); this just bounds how promptly a newly-due job is
+# noticed.
+_SCHEDULER_TICK_SECONDS = 15
 
 
 class Scrapper:
@@ -42,6 +50,8 @@ class Scrapper:
         notifier: NotificationDispatcher | TelegramNotifier | None = None,
         observers: Sequence[NotificationObserver] | None = None,
         motors: list[Motor] | None = None,
+        settings_resolver: SettingsResolver | None = None,
+        stream_hub: JobStreamHub | None = None,
     ) -> None:
         self.runtime_config = runtime_config or load_runtime_config()
         self.notifier: NotificationDispatcher = notifier or TelegramNotifier(
@@ -51,9 +61,12 @@ class Scrapper:
         if notifier is not None and observers:
             for observer in observers:
                 self.notifier.add_observer(observer)
-        self.sleep_time: float = 400
+        self.settings_resolver = settings_resolver or get_settings_resolver()
+        self.stream_hub = stream_hub or get_job_stream_hub()
+        self._tick_seconds: float = _SCHEDULER_TICK_SECONDS
 
         self.motors: list[Motor] = get_motors() if motors is None else motors
+        self._next_run_at: dict[int, float] = {id(motor): 0.0 for motor in self.motors}
         self._provider_semaphores: dict[str, asyncio.Semaphore] = {}
         self._provider_limits: dict[str, int] = {}
         self._provider_active: Counter[str] = Counter()
@@ -118,66 +131,90 @@ class Scrapper:
             await close_fetchers()
 
     async def _run_provider_loop(self, provider: str, motors: list[Motor]) -> None:
+        """Poll every `_SCHEDULER_TICK_SECONDS`, scraping only the motors that are due.
+
+        Each motor's own cadence comes from `SettingsResolver.get_schedule_interval`
+        (system -> store -> job override hierarchy), so jobs within the same
+        provider/store can run at different frequencies.
+        """
         backoff = self.runtime_config.backoff_initial
 
         while True:
-            start_time = time()
-            started_at = self._utc_timestamp()
-            provider_health = self._ensure_provider_cycle_health(provider)
-            provider_health.update(
-                {
-                    "status": "running",
-                    "last_cycle_started_at": started_at,
-                    "last_error": None,
-                }
-            )
-            self._refresh_provider_health()
+            due_motors = [
+                motor for motor in motors if self._next_run_at.get(id(motor), 0.0) <= time()
+            ]
 
-            try:
-                await asyncio.gather(*(self._scrape_with_limit(motor) for motor in motors))
-            except Exception as exc:
-                provider_health = self._ensure_provider_cycle_health(provider)
-                provider_health.update(
-                    {
-                        "status": "error",
-                        "last_error": str(exc),
-                    }
-                )
-                self._refresh_provider_health()
-                logger.error("Error during provider '%s' scraping cycle: %s", provider, exc)
-                logger.info(
-                    "Provider '%s' backing off for %.2fs before retrying.",
-                    provider,
-                    backoff,
-                )
-                await asyncio.sleep(backoff)
-                backoff = min(backoff * 2, self.runtime_config.backoff_max)
-                continue
+            if due_motors:
+                try:
+                    await self._run_due_motors(provider, due_motors)
+                except Exception as exc:
+                    provider_health = self._ensure_provider_cycle_health(provider)
+                    provider_health.update(
+                        {
+                            "status": "error",
+                            "last_error": str(exc),
+                        }
+                    )
+                    self._refresh_provider_health()
+                    logger.error("Error during provider '%s' scraping cycle: %s", provider, exc)
+                    logger.info(
+                        "Provider '%s' backing off for %.2fs before retrying.",
+                        provider,
+                        backoff,
+                    )
+                    await asyncio.sleep(backoff)
+                    backoff = min(backoff * 2, self.runtime_config.backoff_max)
+                    continue
 
-            duration = time() - start_time
-            finished_at = self._utc_timestamp()
-            backoff = self.runtime_config.backoff_initial
-            provider_health = self._ensure_provider_cycle_health(provider)
-            provider_health.update(
-                {
-                    "status": "ok",
-                    "last_cycle_finished_at": finished_at,
-                    "last_cycle_duration_s": round(duration, 2),
-                    "cycle_count": provider_health["cycle_count"] + 1,
-                    "last_error": None,
-                }
-            )
-            self.health.update(
-                {
-                    "status": "ok",
-                    "last_cycle_finished_at": finished_at,
-                    "last_cycle_duration_s": round(duration, 2),
-                }
-            )
-            self._refresh_provider_health()
-            logger.info("Provider '%s' scraping cycle finished in %.2fs.", provider, duration)
+                backoff = self.runtime_config.backoff_initial
 
-            await asyncio.sleep(self.sleep_time)
+            await asyncio.sleep(self._tick_seconds)
+
+    async def _run_due_motors(self, provider: str, due_motors: list[Motor]) -> None:
+        start_time = time()
+        started_at = self._utc_timestamp()
+        provider_health = self._ensure_provider_cycle_health(provider)
+        provider_health.update(
+            {
+                "status": "running",
+                "last_cycle_started_at": started_at,
+                "last_error": None,
+            }
+        )
+        self._refresh_provider_health()
+
+        await asyncio.gather(*(self._scrape_with_limit(motor) for motor in due_motors))
+
+        now = time()
+        for motor in due_motors:
+            interval = self.settings_resolver.get_schedule_interval(
+                motor.provider_key, motor.search_id or None
+            )
+            self._next_run_at[id(motor)] = now + interval
+
+        duration = now - start_time
+        finished_at = self._utc_timestamp()
+        provider_health = self._ensure_provider_cycle_health(provider)
+        provider_health.update(
+            {
+                "status": "ok",
+                "last_cycle_finished_at": finished_at,
+                "last_cycle_duration_s": round(duration, 2),
+                "cycle_count": provider_health["cycle_count"] + 1,
+                "last_error": None,
+            }
+        )
+        self.health.update(
+            {
+                "status": "ok",
+                "last_cycle_finished_at": finished_at,
+                "last_cycle_duration_s": round(duration, 2),
+            }
+        )
+        self._refresh_provider_health()
+        logger.info(
+            "Provider '%s' ran %d due job(s) in %.2fs.", provider, len(due_motors), duration
+        )
 
     async def _scrape_with_limit(self, motor: Motor) -> None:
         await scrape_with_limit(
@@ -226,7 +263,14 @@ class Scrapper:
         )
 
     async def _broadcast(self, broadcast_type: str, element: dict) -> None:
-        await self.notifier.broadcast(broadcast_type, element)
+        # The live website feed shows every scrape result unconditionally;
+        # self.notifier separately applies notification rules (Telegram, etc.)
+        # on top of the same raw event.
+        search_id = int(element.get("search_id") or 0)
+        await asyncio.gather(
+            self.notifier.broadcast(broadcast_type, element),
+            self.stream_hub.publish(search_id, {"broadcast_type": broadcast_type, **element}),
+        )
 
     @staticmethod
     def _utc_timestamp() -> str:

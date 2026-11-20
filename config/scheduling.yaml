@@ -1,0 +1,13 @@
+# System-level scheduling defaults (read once at startup).
+#
+# `default_interval_seconds` applies to any store that has no entry under
+# `stores:` below. A store or an individual job can further override these
+# values at runtime via the API; those overrides live in the database, not
+# here. See docs/CONFIGURATION.md for the full system -> store -> job
+# override hierarchy.
+default_interval_seconds: 400
+stores:
+  az: 600
+  ml: 300
+  lv: 400
+  ph: 400

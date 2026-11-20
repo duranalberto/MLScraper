@@ -1,41 +1,66 @@
 # Architecture
 
 MLScraper is a scheduled scraper service wrapped by a FastAPI application with
-a hybrid in-memory + MySQL persistence layer and an asynchronous queue-backed
-observer notification system.
+a hybrid in-memory + MySQL persistence layer, an asynchronous queue-backed
+observer notification system, and an HTTP + WebSocket API for the website
+(stores, jobs/searches, articles, and a live per-job feed).
 
 ## Runtime Flow
 
-1. `app.py` creates the FastAPI app (or runs the `preview-url` CLI subcommand).
+1. `app.py` creates the FastAPI app (or runs the `preview-url` CLI subcommand)
+   and mounts the stores/jobs/articles API routers (`scraper/api/routers/`).
 2. The FastAPI lifespan hook starts `Scrapper.run()` as a background task.
 3. `Scrapper` loads configured motors from `config/jobs.yaml`.
 4. Each store/provider (`az`, `lv`, `ml`, `ph`) hydrates a shared in-memory
    `ProviderCatalog` Identity Map from MySQL (`utils/db.py`) and attaches
    canonical `Article` references into each `Motor`'s search streams.
-5. Each provider runs an independent scheduler loop with bounded concurrency.
+5. Each provider runs one scheduler loop that polls every job, but only
+   scrapes the jobs that are actually due. Due-ness and cadence come from
+   `SettingsResolver.get_schedule_interval` — the system -> store -> job
+   override hierarchy described in
+   [CONFIGURATION.md](CONFIGURATION.md#scheduling-and-notification-overrides)
+   — so jobs on the same provider can run at different frequencies, and one
+   job's scrape error only delays that job's own next attempt.
 6. Each `Motor` fetches pages (`aiohttp` or Playwright `browser`), parses pages
    via its `PageScrapeStrategy`, synchronizes discoveries/updates through
    `ProviderCatalog` (First-Writer-Wins & Compare-And-Swap), reconciles missing
    items in $O(N + M)$ in-memory set operations, flushes cycle state and
-   `scrape_runs` telemetry to MySQL, and enqueues notification events onto
-   `NotificationDispatcher`.
-7. `NotificationDispatcher` drains its `asyncio.Queue` in the background,
-   evaluates notification rules, deduplicates/logs events in
-   `notification_events`, and fans out alerts to registered
-   `NotificationObserver`s (such as `TelegramObserver`).
+   `scrape_runs` telemetry to MySQL, and reports each new/updated article back
+   to `Scrapper._broadcast`.
+7. `Scrapper._broadcast` fans every event out to two independent consumers:
+   `NotificationDispatcher` (which resolves the applicable notification rule
+   via `SettingsResolver`, deduplicates/logs in `notification_events`, and
+   fans actionable alerts out to registered `NotificationObserver`s such as
+   `TelegramObserver`) and `JobStreamHub` (`scraper/api/websocket.py`), which
+   pushes the raw event to every WebSocket subscribed to that job's
+   `/api/jobs/{search_id}/stream`, unconditionally — the live feed always
+   shows everything, regardless of notification rules.
 
 `GET /health` returns the service status plus per-provider cycle and queue
-details. It returns `503` while the scraper is still starting.
+details. It returns `503` while the scraper is still starting. The
+stores/jobs/articles endpoints are documented in [API.md](API.md).
 
 ## Core Modules
 
-- `app.py`: FastAPI entrypoint, `/health` endpoint, and `preview-url` CLI subcommand.
-- `scraper/runtime/orchestrator.py`: scraper orchestrator scheduling per-provider
-  scrape loops and managing `NotificationDispatcher`.
+- `app.py`: FastAPI entrypoint, `/health` endpoint, `preview-url` CLI
+  subcommand, and the mounted API routers.
+- `scraper/runtime/orchestrator.py`: scraper orchestrator running a per-job
+  scheduler tick per provider and managing `NotificationDispatcher` +
+  `JobStreamHub`.
 - `scraper/runtime/notifications.py`: `NotificationDispatcher` (`asyncio.Queue`
-  producer-consumer) and `NotificationObserver` protocol.
+  producer-consumer), `NotificationObserver` protocol, and the
+  `SettingsResolver`-driven `evaluate_notification_event`.
 - `scraper/runtime/telegram_notifications.py`: `TelegramObserver` and
   `TelegramNotifier`.
+- `shared/settings/resolver.py`: `SettingsResolver`, the system -> store -> job
+  override hierarchy for scheduling and notification rules.
+- `shared/config/scheduling.py`, `shared/config/notifications.py`: YAML
+  loaders for the system-level defaults (`config/scheduling.yaml`,
+  `config/notifications.yaml`).
+- `shared/stores.py`: canonical store key -> display name registry.
+- `scraper/api/`: HTTP + WebSocket API (`routers/stores.py`, `routers/jobs.py`,
+  `routers/articles.py`, `schemas.py`, `deps.py`) and `websocket.py`'s
+  `JobStreamHub` live-feed fan-out.
 - `shared/scraping/motor.py`: shared motor base coordinating fetchers,
   `PageScrapeStrategy`, `ProviderCatalog`, `ArticleLifecycle`, and
   `ArticleRepository`.
@@ -50,8 +75,9 @@ details. It returns `503` while the scraper is still starting.
 - `shared/articles/lifecycle.py`: `ArticleLifecycle` state machine.
 - `shared/articles/repository.py`: `ArticleRepository` supporting relational
   catalog persistence and JSON file storage.
-- `utils/db.py`: 8-table MySQL / SQLite relational persistence backends
-  (`MySQLPersistenceBackend`, `SQLitePersistenceBackend`).
+- `utils/db.py`: MySQL / SQLite relational persistence backends
+  (`MySQLPersistenceBackend`, `SQLitePersistenceBackend`); see
+  [DATA_MODEL.md](DATA_MODEL.md) for the schema.
 
 ## Provider Boundaries
 

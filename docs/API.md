@@ -1,0 +1,63 @@
+# API
+
+HTTP + WebSocket API exposed by `app.py` for the website (home page = stores,
+store page, search/job page, article page). Mounted from
+`scraper/api/routers/` (`stores.py`, `jobs.py`, `articles.py`); the live feed
+hub is `scraper/api/websocket.py::JobStreamHub`.
+
+Every endpoint below `/health` requires a database persistence backend
+(`PERSISTENCE_BACKEND=mysql` or `sqlite`, see
+[CONFIGURATION.md](CONFIGURATION.md#scheduling-and-notification-overrides))
+and returns `503` when none is configured — the system -> store -> job
+override hierarchy, and the job/article relational data these endpoints
+serve, only exist in the database. There is currently no authentication on
+any endpoint (see CLAUDE.md / project notes for the current trust model).
+
+## Stores
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/stores` | Lists the 4 canonical stores (`az`, `ml`, `lv`, `ph`), seeding a `stores` row for any not yet created. Each entry has `job_count` and `resolved_schedule_interval_seconds` (job override > store override > system default). |
+| GET | `/api/stores/{store_key}` | Store detail: the same fields plus `schedule_interval_seconds_override` (the raw store-level override, `null` if unset) and the resolved `notification_rules` for `new_item` and `price_drop`. |
+| PATCH | `/api/stores/{store_key}/settings` | Body: `{"schedule_interval_seconds": <int|null>, "notification_rules": [{"event_type", "mode", "threshold_percent"?, "channel_kind"?, "channel_config"?, "is_enabled"?}]}`. Any field left out of the body is untouched; `schedule_interval_seconds: null` explicitly clears the store override. Returns the updated store detail. |
+
+## Jobs (searches)
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/stores/{store_key}/jobs` | Every job (search) under a store, with `article_count` and the resolved schedule interval for each. |
+| GET | `/api/jobs/{search_id}` | Job detail: resolved config (merged job -> store -> system), `is_first_run`, `last_synced_at`, `last_status`, and the resolved `notification_rules`. `404` if the id doesn't exist. |
+| PATCH | `/api/jobs/{search_id}/settings` | Same body shape as the store settings PATCH, scoped to this job. |
+| GET | `/api/jobs/{search_id}/results?cursor=&limit=20` | Keyset-paginated article listing, newest (`last_seen_at`, then `article_id`) first. `limit` is 1-100, default 20. The response's `next_cursor` is an opaque string; pass it back as `cursor` for the next page, or omit/`null` it for the first/last page. |
+| WS | `/api/jobs/{search_id}/stream` | Live feed: every new/updated article for this job is pushed as JSON the moment it's scraped, **regardless of notification rules** — this is what makes a job's notifications "silent" (no Telegram push) without hiding anything from the website. The connection only receives; it ignores anything the client sends. |
+
+### Pagination and the live feed together
+
+The server never hides or expires rows: `GET .../results` always has the
+full history available via `cursor`. A page that wants a single
+"news feed"-style view combines a `.../stream` subscription (prepend new
+items as they arrive) with `.../results` (infinite-scroll backwards through
+history) and caps how many rows it keeps rendered/mounted — that cap is a
+client-side concern, not something the API enforces.
+
+## Articles
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/articles/{article_id}` | Article detail: current fields (price, watermarks, status, etc.), `history` (prior title/price snapshots, most recent first), and `appears_in` (every search/job this article is linked to, via the `search_articles` table). `404` if the id doesn't exist. |
+
+## Notification rule shape
+
+```json
+{
+  "event_type": "new_item",       // "new_item" | "price_drop"
+  "mode": "always",               // "off" | "always" | "threshold"
+  "threshold_percent": null,      // only meaningful for price_drop + threshold
+  "channel_kind": "telegram",
+  "channel_config": null          // e.g. {"chat_id": "..."} to override the default chat
+}
+```
+
+`mode: "off"` on a job's `new_item` rule is how a job becomes "silent": the
+website's live feed and history still show the item, but no Telegram
+message is sent for it.

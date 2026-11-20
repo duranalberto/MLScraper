@@ -1,7 +1,7 @@
-"""Relational database engine, 8-table DDL schema, and persistence backends.
+"""Relational database engine, DDL schema, and persistence backends.
 
 This module implements the relational persistence layer for MLScraper across
-eight tables:
+the following tables:
 
 1. ``articles``: Store-global canonical product records keyed by
    ``(provider, identifier)`` with price watermarks (``initial_price``,
@@ -18,6 +18,11 @@ eight tables:
 7. ``scrape_runs``: Per-cycle execution telemetry and anti-bot block diagnostics.
 8. ``provider_url_cache``: Persistent cache of resolved provider URL tokens
    (such as Liverpool's encrypted seller-filtered URL segments).
+9. ``stores``: One row per canonical store/provider key, holding the
+   store-level schedule override (NULL inherits the system YAML default).
+10. ``store_notification_rules`` / ``job_notification_rules``: Store- and
+    job-level notification rule overrides (mode, threshold, channel config)
+    resolved by :class:`shared.settings.resolver.SettingsResolver`.
 """
 
 from __future__ import annotations
@@ -214,6 +219,53 @@ MYSQL_SCHEMA_DDL: tuple[str, ...] = (
         PRIMARY KEY (provider, cache_key)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     """,
+    """
+    CREATE TABLE IF NOT EXISTS stores (
+        store_key VARCHAR(16) NOT NULL COMMENT 'Canonical store/provider key: az, lv, ml, ph',
+        display_name VARCHAR(64) NOT NULL,
+        is_enabled TINYINT(1) NOT NULL DEFAULT 1,
+        schedule_interval_seconds INT DEFAULT NULL COMMENT 'Store-level override; NULL inherits system default',
+        created_at VARCHAR(64) NOT NULL,
+        updated_at VARCHAR(64) NOT NULL,
+        PRIMARY KEY (store_key)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS store_notification_rules (
+        id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+        store_key VARCHAR(16) NOT NULL,
+        event_type VARCHAR(32) NOT NULL COMMENT 'new_item | price_drop',
+        mode VARCHAR(16) NOT NULL COMMENT 'off | always | threshold',
+        threshold_percent DECIMAL(6, 2) DEFAULT NULL,
+        channel_kind VARCHAR(32) NOT NULL DEFAULT 'telegram',
+        channel_config JSON DEFAULT NULL COMMENT 'e.g. {"chat_id": "..."}',
+        is_enabled TINYINT(1) NOT NULL DEFAULT 1,
+        updated_at VARCHAR(64) NOT NULL,
+        PRIMARY KEY (id),
+        UNIQUE KEY uk_store_notification_rules (store_key, event_type),
+        CONSTRAINT fk_store_notification_rules_store
+            FOREIGN KEY (store_key) REFERENCES stores (store_key)
+            ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS job_notification_rules (
+        id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+        search_id BIGINT UNSIGNED NOT NULL,
+        event_type VARCHAR(32) NOT NULL COMMENT 'new_item | price_drop',
+        mode VARCHAR(16) NOT NULL COMMENT 'off | always | threshold',
+        threshold_percent DECIMAL(6, 2) DEFAULT NULL,
+        channel_kind VARCHAR(32) NOT NULL DEFAULT 'telegram',
+        channel_config JSON DEFAULT NULL COMMENT 'e.g. {"chat_id": "..."}',
+        is_enabled TINYINT(1) NOT NULL DEFAULT 1,
+        updated_at VARCHAR(64) NOT NULL,
+        PRIMARY KEY (id),
+        UNIQUE KEY uk_job_notification_rules (search_id, event_type),
+        CONSTRAINT fk_job_notification_rules_search
+            FOREIGN KEY (search_id) REFERENCES searches (id)
+            ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
 )
 
 SQLITE_SCHEMA_DDL: tuple[str, ...] = (
@@ -334,6 +386,46 @@ SQLITE_SCHEMA_DDL: tuple[str, ...] = (
         PRIMARY KEY (provider, cache_key)
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS stores (
+        store_key TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL,
+        is_enabled INTEGER NOT NULL DEFAULT 1,
+        schedule_interval_seconds INTEGER DEFAULT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS store_notification_rules (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        store_key TEXT NOT NULL,
+        event_type TEXT NOT NULL,
+        mode TEXT NOT NULL,
+        threshold_percent REAL DEFAULT NULL,
+        channel_kind TEXT NOT NULL DEFAULT 'telegram',
+        channel_config TEXT DEFAULT NULL,
+        is_enabled INTEGER NOT NULL DEFAULT 1,
+        updated_at TEXT NOT NULL,
+        UNIQUE (store_key, event_type),
+        FOREIGN KEY (store_key) REFERENCES stores (store_key) ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS job_notification_rules (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        search_id INTEGER NOT NULL,
+        event_type TEXT NOT NULL,
+        mode TEXT NOT NULL,
+        threshold_percent REAL DEFAULT NULL,
+        channel_kind TEXT NOT NULL DEFAULT 'telegram',
+        channel_config TEXT DEFAULT NULL,
+        is_enabled INTEGER NOT NULL DEFAULT 1,
+        updated_at TEXT NOT NULL,
+        UNIQUE (search_id, event_type),
+        FOREIGN KEY (search_id) REFERENCES searches (id) ON DELETE CASCADE
+    )
+    """,
 )
 
 
@@ -442,6 +534,34 @@ class StoreSnapshot:
     status_history_by_article_id: dict[int, list[dict[str, Any]]] = field(default_factory=dict)
     searches_by_storage_path: dict[str, SearchRecord] = field(default_factory=dict)
     search_articles_by_search_id: dict[int, list[SearchArticleState]] = field(default_factory=dict)
+
+
+@dataclass
+class StoreRecord:
+    """Row representation for the ``stores`` table (store-level schedule override)."""
+
+    store_key: str
+    display_name: str
+    is_enabled: bool = True
+    schedule_interval_seconds: Optional[int] = None
+    created_at: str = ""
+    updated_at: str = ""
+
+
+@dataclass
+class NotificationRuleRecord:
+    """Row representation for ``store_notification_rules`` / ``job_notification_rules``."""
+
+    id: int
+    scope: str  # "store" | "job"
+    scope_key: str  # store_key, or str(search_id) for job scope
+    event_type: str  # "new_item" | "price_drop"
+    mode: str  # "off" | "always" | "threshold"
+    threshold_percent: Optional[float] = None
+    channel_kind: str = "telegram"
+    channel_config: Optional[dict[str, Any]] = None
+    is_enabled: bool = True
+    updated_at: str = ""
 
 
 # ---------------------------------------------------------------------------
@@ -589,6 +709,108 @@ class PersistenceBackend(Protocol):
         """Upsert a resolved URL segment into ``provider_url_cache``."""
         ...
 
+    def upsert_store(
+        self, store_key: str, *, display_name: str, is_enabled: bool = True
+    ) -> StoreRecord:
+        """Insert or update a store row and return its :class:`StoreRecord`."""
+        ...
+
+    def get_store(self, store_key: str) -> StoreRecord | None:
+        """Return the :class:`StoreRecord` for ``store_key``, or ``None``."""
+        ...
+
+    def list_stores(self) -> list[StoreRecord]:
+        """Return every configured store, ordered by key."""
+        ...
+
+    def set_store_schedule(self, store_key: str, schedule_interval_seconds: int | None) -> None:
+        """Set (or clear, with ``None``) the store-level schedule override."""
+        ...
+
+    def set_job_schedule(self, search_id: int, schedule_interval_seconds: int | None) -> None:
+        """Set (or clear, with ``None``) the job-level schedule override."""
+        ...
+
+    def get_job_schedule(self, search_id: int) -> int | None:
+        """Return the job-level schedule override in seconds, or ``None`` if unset."""
+        ...
+
+    def list_store_notification_rules(self, store_key: str) -> list[NotificationRuleRecord]:
+        """Return every notification rule override set at the store level."""
+        ...
+
+    def upsert_store_notification_rule(
+        self,
+        store_key: str,
+        event_type: str,
+        *,
+        mode: str,
+        threshold_percent: float | None = None,
+        channel_kind: str = "telegram",
+        channel_config: dict[str, Any] | None = None,
+        is_enabled: bool = True,
+    ) -> NotificationRuleRecord:
+        """Insert or update a store-level notification rule override."""
+        ...
+
+    def list_job_notification_rules(self, search_id: int) -> list[NotificationRuleRecord]:
+        """Return every notification rule override set at the job level."""
+        ...
+
+    def upsert_job_notification_rule(
+        self,
+        search_id: int,
+        event_type: str,
+        *,
+        mode: str,
+        threshold_percent: float | None = None,
+        channel_kind: str = "telegram",
+        channel_config: dict[str, Any] | None = None,
+        is_enabled: bool = True,
+    ) -> NotificationRuleRecord:
+        """Insert or update a job-level notification rule override."""
+        ...
+
+    def list_searches_by_provider(self, provider: str) -> list[SearchRecord]:
+        """Return every search row for ``provider`` (store page's job list)."""
+        ...
+
+    def get_search(self, search_id: int) -> SearchRecord | None:
+        """Return the :class:`SearchRecord` for ``search_id``, or ``None``."""
+        ...
+
+    def count_articles_for_search(self, search_id: int) -> int:
+        """Return how many articles are linked to ``search_id``."""
+        ...
+
+    def get_article(self, article_id: int) -> dict[str, Any] | None:
+        """Return the raw ``articles`` row for ``article_id``, or ``None``."""
+        ...
+
+    def get_article_history(self, article_id: int) -> list[dict[str, Any]]:
+        """Return ``article_history`` rows for ``article_id``, most recent first."""
+        ...
+
+    def list_searches_for_article(self, article_id: int) -> list[dict[str, Any]]:
+        """Return every search (with per-search status) that ``article_id`` appears in."""
+        ...
+
+    def list_search_articles_page(
+        self,
+        search_id: int,
+        *,
+        cursor: str | None = None,
+        limit: int = 20,
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        """Return a keyset-paginated page of articles for ``search_id``, newest first.
+
+        Ordered by ``(last_seen_at, article_id)`` descending. ``cursor`` is the
+        opaque value returned alongside the previous page (``None`` for the
+        first page); the second tuple element is the cursor for the next
+        page, or ``None`` when there are no more rows.
+        """
+        ...
+
 
 # ---------------------------------------------------------------------------
 # Shared SQL Helpers & Base Relational Backend
@@ -599,6 +821,15 @@ def _json_dumps_compact(data: dict[str, Any] | None) -> str | None:
     if not data:
         return None
     return json.dumps(data, ensure_ascii=False, sort_keys=True)
+
+
+def _encode_page_cursor(last_seen_at: str, article_id: int) -> str:
+    return f"{last_seen_at}::{article_id}"
+
+
+def _decode_page_cursor(cursor: str) -> tuple[str, int]:
+    last_seen_at, _, article_id = cursor.rpartition("::")
+    return last_seen_at, int(article_id)
 
 
 def _json_loads_dict(raw: Any) -> dict[str, Any] | None:
@@ -698,6 +929,19 @@ class MySQLPersistenceBackend:
                         """)
                     cursor.execute(
                         "ALTER TABLE article_history MODIFY COLUMN price DECIMAL(16, 2) DEFAULT NULL"
+                    )
+                # Ensure the job-level schedule override column exists on upgrades.
+                cursor.execute("""
+                    SELECT COLUMN_NAME
+                    FROM information_schema.COLUMNS
+                    WHERE TABLE_SCHEMA = DATABASE()
+                      AND TABLE_NAME = 'searches'
+                      AND COLUMN_NAME = 'schedule_interval_seconds'
+                    """)
+                if cursor.fetchone() is None:
+                    cursor.execute(
+                        "ALTER TABLE searches ADD COLUMN schedule_interval_seconds INT DEFAULT NULL "
+                        "COMMENT 'Job-level override; NULL inherits store/system default'"
                     )
             self._schema_ensured = True
 
@@ -1290,6 +1534,286 @@ class MySQLPersistenceBackend:
                 (provider_key, cache_key, resolved_segment, resolved_url, ts),
             )
 
+    def upsert_store(
+        self, store_key: str, *, display_name: str, is_enabled: bool = True
+    ) -> StoreRecord:
+        self.ensure_schema()
+        key = normalize_provider_key(store_key)
+        now = str(datetime_lib.now())
+        with self._transaction() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO stores (store_key, display_name, is_enabled, created_at, updated_at)
+                VALUES (%s, %s, %s, %s, %s)
+                ON DUPLICATE KEY UPDATE
+                    display_name = VALUES(display_name),
+                    is_enabled = VALUES(is_enabled),
+                    updated_at = VALUES(updated_at)
+                """,
+                (key, display_name, 1 if is_enabled else 0, now, now),
+            )
+            cursor.execute("SELECT * FROM stores WHERE store_key = %s", (key,))
+            row = cursor.fetchone()
+            assert row is not None
+            return self._row_to_store_record(row)
+
+    def get_store(self, store_key: str) -> StoreRecord | None:
+        self.ensure_schema()
+        key = normalize_provider_key(store_key)
+        with self._transaction() as cursor:
+            cursor.execute("SELECT * FROM stores WHERE store_key = %s", (key,))
+            row = cursor.fetchone()
+            return self._row_to_store_record(row) if row else None
+
+    def list_stores(self) -> list[StoreRecord]:
+        self.ensure_schema()
+        with self._transaction() as cursor:
+            cursor.execute("SELECT * FROM stores ORDER BY store_key ASC")
+            return [self._row_to_store_record(r) for r in cursor.fetchall()]
+
+    def set_store_schedule(self, store_key: str, schedule_interval_seconds: int | None) -> None:
+        self.ensure_schema()
+        key = normalize_provider_key(store_key)
+        with self._transaction() as cursor:
+            cursor.execute(
+                "UPDATE stores SET schedule_interval_seconds = %s, updated_at = %s WHERE store_key = %s",
+                (schedule_interval_seconds, str(datetime_lib.now()), key),
+            )
+
+    def set_job_schedule(self, search_id: int, schedule_interval_seconds: int | None) -> None:
+        self.ensure_schema()
+        with self._transaction() as cursor:
+            cursor.execute(
+                "UPDATE searches SET schedule_interval_seconds = %s WHERE id = %s",
+                (schedule_interval_seconds, search_id),
+            )
+
+    def get_job_schedule(self, search_id: int) -> int | None:
+        self.ensure_schema()
+        with self._transaction() as cursor:
+            cursor.execute(
+                "SELECT schedule_interval_seconds FROM searches WHERE id = %s", (search_id,)
+            )
+            row = cursor.fetchone()
+            value = row.get("schedule_interval_seconds") if row else None
+            return int(value) if value is not None else None
+
+    def list_store_notification_rules(self, store_key: str) -> list[NotificationRuleRecord]:
+        self.ensure_schema()
+        key = normalize_provider_key(store_key)
+        with self._transaction() as cursor:
+            cursor.execute("SELECT * FROM store_notification_rules WHERE store_key = %s", (key,))
+            return [
+                self._row_to_notification_rule_record(r, scope="store", scope_key=key)
+                for r in cursor.fetchall()
+            ]
+
+    def upsert_store_notification_rule(
+        self,
+        store_key: str,
+        event_type: str,
+        *,
+        mode: str,
+        threshold_percent: float | None = None,
+        channel_kind: str = "telegram",
+        channel_config: dict[str, Any] | None = None,
+        is_enabled: bool = True,
+    ) -> NotificationRuleRecord:
+        self.ensure_schema()
+        key = normalize_provider_key(store_key)
+        now = str(datetime_lib.now())
+        config_json = _json_dumps_compact(channel_config)
+        with self._transaction() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO store_notification_rules (
+                    store_key, event_type, mode, threshold_percent,
+                    channel_kind, channel_config, is_enabled, updated_at
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                ON DUPLICATE KEY UPDATE
+                    mode = VALUES(mode),
+                    threshold_percent = VALUES(threshold_percent),
+                    channel_kind = VALUES(channel_kind),
+                    channel_config = VALUES(channel_config),
+                    is_enabled = VALUES(is_enabled),
+                    updated_at = VALUES(updated_at)
+                """,
+                (
+                    key,
+                    event_type,
+                    mode,
+                    threshold_percent,
+                    channel_kind,
+                    config_json,
+                    1 if is_enabled else 0,
+                    now,
+                ),
+            )
+            cursor.execute(
+                "SELECT * FROM store_notification_rules WHERE store_key = %s AND event_type = %s",
+                (key, event_type),
+            )
+            row = cursor.fetchone()
+            assert row is not None
+            return self._row_to_notification_rule_record(row, scope="store", scope_key=key)
+
+    def list_job_notification_rules(self, search_id: int) -> list[NotificationRuleRecord]:
+        self.ensure_schema()
+        with self._transaction() as cursor:
+            cursor.execute(
+                "SELECT * FROM job_notification_rules WHERE search_id = %s", (search_id,)
+            )
+            return [
+                self._row_to_notification_rule_record(r, scope="job", scope_key=str(search_id))
+                for r in cursor.fetchall()
+            ]
+
+    def upsert_job_notification_rule(
+        self,
+        search_id: int,
+        event_type: str,
+        *,
+        mode: str,
+        threshold_percent: float | None = None,
+        channel_kind: str = "telegram",
+        channel_config: dict[str, Any] | None = None,
+        is_enabled: bool = True,
+    ) -> NotificationRuleRecord:
+        self.ensure_schema()
+        now = str(datetime_lib.now())
+        config_json = _json_dumps_compact(channel_config)
+        with self._transaction() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO job_notification_rules (
+                    search_id, event_type, mode, threshold_percent,
+                    channel_kind, channel_config, is_enabled, updated_at
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                ON DUPLICATE KEY UPDATE
+                    mode = VALUES(mode),
+                    threshold_percent = VALUES(threshold_percent),
+                    channel_kind = VALUES(channel_kind),
+                    channel_config = VALUES(channel_config),
+                    is_enabled = VALUES(is_enabled),
+                    updated_at = VALUES(updated_at)
+                """,
+                (
+                    search_id,
+                    event_type,
+                    mode,
+                    threshold_percent,
+                    channel_kind,
+                    config_json,
+                    1 if is_enabled else 0,
+                    now,
+                ),
+            )
+            cursor.execute(
+                "SELECT * FROM job_notification_rules WHERE search_id = %s AND event_type = %s",
+                (search_id, event_type),
+            )
+            row = cursor.fetchone()
+            assert row is not None
+            return self._row_to_notification_rule_record(row, scope="job", scope_key=str(search_id))
+
+    def list_searches_by_provider(self, provider: str) -> list[SearchRecord]:
+        self.ensure_schema()
+        provider_key = normalize_provider_key(provider)
+        with self._transaction() as cursor:
+            cursor.execute(
+                "SELECT * FROM searches WHERE provider = %s ORDER BY id ASC", (provider_key,)
+            )
+            return [self._row_to_search_record(r) for r in cursor.fetchall()]
+
+    def get_search(self, search_id: int) -> SearchRecord | None:
+        self.ensure_schema()
+        with self._transaction() as cursor:
+            cursor.execute("SELECT * FROM searches WHERE id = %s", (search_id,))
+            row = cursor.fetchone()
+            return self._row_to_search_record(row) if row else None
+
+    def count_articles_for_search(self, search_id: int) -> int:
+        self.ensure_schema()
+        with self._transaction() as cursor:
+            cursor.execute(
+                "SELECT COUNT(*) AS cnt FROM search_articles WHERE search_id = %s", (search_id,)
+            )
+            row = cursor.fetchone()
+            return int(row["cnt"]) if row else 0
+
+    def get_article(self, article_id: int) -> dict[str, Any] | None:
+        self.ensure_schema()
+        with self._transaction() as cursor:
+            cursor.execute("SELECT * FROM articles WHERE id = %s", (article_id,))
+            row = cursor.fetchone()
+            return dict(row) if row else None
+
+    def get_article_history(self, article_id: int) -> list[dict[str, Any]]:
+        self.ensure_schema()
+        with self._transaction() as cursor:
+            cursor.execute(
+                "SELECT * FROM article_history WHERE article_id = %s ORDER BY id DESC",
+                (article_id,),
+            )
+            return [dict(r) for r in cursor.fetchall()]
+
+    def list_searches_for_article(self, article_id: int) -> list[dict[str, Any]]:
+        self.ensure_schema()
+        with self._transaction() as cursor:
+            cursor.execute(
+                """
+                SELECT s.*, sa.status AS search_status, sa.first_seen_at, sa.last_seen_at
+                FROM search_articles sa
+                JOIN searches s ON s.id = sa.search_id
+                WHERE sa.article_id = %s
+                ORDER BY sa.last_seen_at DESC
+                """,
+                (article_id,),
+            )
+            return [dict(r) for r in cursor.fetchall()]
+
+    def list_search_articles_page(
+        self,
+        search_id: int,
+        *,
+        cursor: str | None = None,
+        limit: int = 20,
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        self.ensure_schema()
+        params: list[Any] = [search_id]
+        where_cursor = ""
+        if cursor:
+            last_seen_at, last_article_id = _decode_page_cursor(cursor)
+            where_cursor = (
+                " AND (sa.last_seen_at < %s OR (sa.last_seen_at = %s AND sa.article_id < %s))"
+            )
+            params.extend([last_seen_at, last_seen_at, last_article_id])
+        params.append(limit + 1)
+        with self._transaction() as db_cursor:
+            db_cursor.execute(
+                f"""
+                SELECT a.*, sa.status AS search_status, sa.first_seen_at, sa.last_seen_at,
+                       sa.article_id
+                FROM search_articles sa
+                JOIN articles a ON a.id = sa.article_id
+                WHERE sa.search_id = %s{where_cursor}
+                ORDER BY sa.last_seen_at DESC, sa.article_id DESC
+                LIMIT %s
+                """,
+                params,
+            )
+            rows = [dict(r) for r in db_cursor.fetchall()]
+        has_more = len(rows) > limit
+        page = rows[:limit]
+        next_cursor = (
+            _encode_page_cursor(str(page[-1]["last_seen_at"]), int(page[-1]["article_id"]))
+            if has_more and page
+            else None
+        )
+        return page, next_cursor
+
     @staticmethod
     def _upsert_search_article_cursor(
         cursor: Any,
@@ -1313,6 +1837,34 @@ class MySQLPersistenceBackend:
                 last_seen_at = VALUES(last_seen_at)
             """,
             (search_id, article_id, status, hold_misses, first_seen_at, last_seen_at),
+        )
+
+    @staticmethod
+    def _row_to_store_record(row: dict[str, Any]) -> StoreRecord:
+        return StoreRecord(
+            store_key=str(row["store_key"]),
+            display_name=str(row["display_name"]),
+            is_enabled=bool(row.get("is_enabled", 1)),
+            schedule_interval_seconds=row.get("schedule_interval_seconds"),
+            created_at=str(row.get("created_at") or ""),
+            updated_at=str(row.get("updated_at") or ""),
+        )
+
+    @staticmethod
+    def _row_to_notification_rule_record(
+        row: dict[str, Any], *, scope: str, scope_key: str
+    ) -> NotificationRuleRecord:
+        return NotificationRuleRecord(
+            id=int(row["id"]),
+            scope=scope,
+            scope_key=scope_key,
+            event_type=str(row["event_type"]),
+            mode=str(row["mode"]),
+            threshold_percent=row.get("threshold_percent"),
+            channel_kind=str(row.get("channel_kind") or "telegram"),
+            channel_config=_json_loads_dict(row.get("channel_config")),
+            is_enabled=bool(row.get("is_enabled", 1)),
+            updated_at=str(row.get("updated_at") or ""),
         )
 
     @staticmethod
@@ -1374,6 +1926,12 @@ class SQLitePersistenceBackend:
             with self._transaction() as cursor:
                 for ddl in SQLITE_SCHEMA_DDL:
                     cursor.execute(ddl)
+                cursor.execute("PRAGMA table_info(searches)")
+                existing_cols = {row[1] for row in cursor.fetchall()}
+                if "schedule_interval_seconds" not in existing_cols:
+                    cursor.execute(
+                        "ALTER TABLE searches ADD COLUMN schedule_interval_seconds INTEGER DEFAULT NULL"
+                    )
             self._schema_ensured = True
 
     def upsert_search(
@@ -1999,6 +2557,318 @@ class SQLitePersistenceBackend:
                 """,
                 (provider_key, cache_key, resolved_segment, resolved_url, ts),
             )
+
+    def upsert_store(
+        self, store_key: str, *, display_name: str, is_enabled: bool = True
+    ) -> StoreRecord:
+        self.ensure_schema()
+        key = normalize_provider_key(store_key)
+        now = str(datetime_lib.now())
+        with self._transaction() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO stores (store_key, display_name, is_enabled, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(store_key) DO UPDATE SET
+                    display_name = excluded.display_name,
+                    is_enabled = excluded.is_enabled,
+                    updated_at = excluded.updated_at
+                """,
+                (key, display_name, 1 if is_enabled else 0, now, now),
+            )
+            cursor.execute("SELECT * FROM stores WHERE store_key = ?", (key,))
+            row = cursor.fetchone()
+            assert row is not None
+            return self._row_to_store_record(dict(row))
+
+    def get_store(self, store_key: str) -> StoreRecord | None:
+        self.ensure_schema()
+        key = normalize_provider_key(store_key)
+        with self._transaction() as cursor:
+            cursor.execute("SELECT * FROM stores WHERE store_key = ?", (key,))
+            row = cursor.fetchone()
+            return self._row_to_store_record(dict(row)) if row else None
+
+    def list_stores(self) -> list[StoreRecord]:
+        self.ensure_schema()
+        with self._transaction() as cursor:
+            cursor.execute("SELECT * FROM stores ORDER BY store_key ASC")
+            return [self._row_to_store_record(dict(r)) for r in cursor.fetchall()]
+
+    def set_store_schedule(self, store_key: str, schedule_interval_seconds: int | None) -> None:
+        self.ensure_schema()
+        key = normalize_provider_key(store_key)
+        with self._transaction() as cursor:
+            cursor.execute(
+                "UPDATE stores SET schedule_interval_seconds = ?, updated_at = ? WHERE store_key = ?",
+                (schedule_interval_seconds, str(datetime_lib.now()), key),
+            )
+
+    def set_job_schedule(self, search_id: int, schedule_interval_seconds: int | None) -> None:
+        self.ensure_schema()
+        with self._transaction() as cursor:
+            cursor.execute(
+                "UPDATE searches SET schedule_interval_seconds = ? WHERE id = ?",
+                (schedule_interval_seconds, search_id),
+            )
+
+    def get_job_schedule(self, search_id: int) -> int | None:
+        self.ensure_schema()
+        with self._transaction() as cursor:
+            cursor.execute(
+                "SELECT schedule_interval_seconds FROM searches WHERE id = ?", (search_id,)
+            )
+            row = cursor.fetchone()
+            value = row["schedule_interval_seconds"] if row else None
+            return int(value) if value is not None else None
+
+    def list_store_notification_rules(self, store_key: str) -> list[NotificationRuleRecord]:
+        self.ensure_schema()
+        key = normalize_provider_key(store_key)
+        with self._transaction() as cursor:
+            cursor.execute("SELECT * FROM store_notification_rules WHERE store_key = ?", (key,))
+            return [
+                self._row_to_notification_rule_record(dict(r), scope="store", scope_key=key)
+                for r in cursor.fetchall()
+            ]
+
+    def upsert_store_notification_rule(
+        self,
+        store_key: str,
+        event_type: str,
+        *,
+        mode: str,
+        threshold_percent: float | None = None,
+        channel_kind: str = "telegram",
+        channel_config: dict[str, Any] | None = None,
+        is_enabled: bool = True,
+    ) -> NotificationRuleRecord:
+        self.ensure_schema()
+        key = normalize_provider_key(store_key)
+        now = str(datetime_lib.now())
+        config_json = _json_dumps_compact(channel_config)
+        with self._transaction() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO store_notification_rules (
+                    store_key, event_type, mode, threshold_percent,
+                    channel_kind, channel_config, is_enabled, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(store_key, event_type) DO UPDATE SET
+                    mode = excluded.mode,
+                    threshold_percent = excluded.threshold_percent,
+                    channel_kind = excluded.channel_kind,
+                    channel_config = excluded.channel_config,
+                    is_enabled = excluded.is_enabled,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    key,
+                    event_type,
+                    mode,
+                    threshold_percent,
+                    channel_kind,
+                    config_json,
+                    1 if is_enabled else 0,
+                    now,
+                ),
+            )
+            cursor.execute(
+                "SELECT * FROM store_notification_rules WHERE store_key = ? AND event_type = ?",
+                (key, event_type),
+            )
+            row = cursor.fetchone()
+            assert row is not None
+            return self._row_to_notification_rule_record(dict(row), scope="store", scope_key=key)
+
+    def list_job_notification_rules(self, search_id: int) -> list[NotificationRuleRecord]:
+        self.ensure_schema()
+        with self._transaction() as cursor:
+            cursor.execute("SELECT * FROM job_notification_rules WHERE search_id = ?", (search_id,))
+            return [
+                self._row_to_notification_rule_record(
+                    dict(r), scope="job", scope_key=str(search_id)
+                )
+                for r in cursor.fetchall()
+            ]
+
+    def upsert_job_notification_rule(
+        self,
+        search_id: int,
+        event_type: str,
+        *,
+        mode: str,
+        threshold_percent: float | None = None,
+        channel_kind: str = "telegram",
+        channel_config: dict[str, Any] | None = None,
+        is_enabled: bool = True,
+    ) -> NotificationRuleRecord:
+        self.ensure_schema()
+        now = str(datetime_lib.now())
+        config_json = _json_dumps_compact(channel_config)
+        with self._transaction() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO job_notification_rules (
+                    search_id, event_type, mode, threshold_percent,
+                    channel_kind, channel_config, is_enabled, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(search_id, event_type) DO UPDATE SET
+                    mode = excluded.mode,
+                    threshold_percent = excluded.threshold_percent,
+                    channel_kind = excluded.channel_kind,
+                    channel_config = excluded.channel_config,
+                    is_enabled = excluded.is_enabled,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    search_id,
+                    event_type,
+                    mode,
+                    threshold_percent,
+                    channel_kind,
+                    config_json,
+                    1 if is_enabled else 0,
+                    now,
+                ),
+            )
+            cursor.execute(
+                "SELECT * FROM job_notification_rules WHERE search_id = ? AND event_type = ?",
+                (search_id, event_type),
+            )
+            row = cursor.fetchone()
+            assert row is not None
+            return self._row_to_notification_rule_record(
+                dict(row), scope="job", scope_key=str(search_id)
+            )
+
+    def list_searches_by_provider(self, provider: str) -> list[SearchRecord]:
+        self.ensure_schema()
+        provider_key = normalize_provider_key(provider)
+        with self._transaction() as cursor:
+            cursor.execute(
+                "SELECT * FROM searches WHERE provider = ? ORDER BY id ASC", (provider_key,)
+            )
+            return [
+                MySQLPersistenceBackend._row_to_search_record(dict(r)) for r in cursor.fetchall()
+            ]
+
+    def get_search(self, search_id: int) -> SearchRecord | None:
+        self.ensure_schema()
+        with self._transaction() as cursor:
+            cursor.execute("SELECT * FROM searches WHERE id = ?", (search_id,))
+            row = cursor.fetchone()
+            return MySQLPersistenceBackend._row_to_search_record(dict(row)) if row else None
+
+    def count_articles_for_search(self, search_id: int) -> int:
+        self.ensure_schema()
+        with self._transaction() as cursor:
+            cursor.execute(
+                "SELECT COUNT(*) AS cnt FROM search_articles WHERE search_id = ?", (search_id,)
+            )
+            row = cursor.fetchone()
+            return int(row["cnt"]) if row else 0
+
+    def get_article(self, article_id: int) -> dict[str, Any] | None:
+        self.ensure_schema()
+        with self._transaction() as cursor:
+            cursor.execute("SELECT * FROM articles WHERE id = ?", (article_id,))
+            row = cursor.fetchone()
+            return dict(row) if row else None
+
+    def get_article_history(self, article_id: int) -> list[dict[str, Any]]:
+        self.ensure_schema()
+        with self._transaction() as cursor:
+            cursor.execute(
+                "SELECT * FROM article_history WHERE article_id = ? ORDER BY id DESC",
+                (article_id,),
+            )
+            return [dict(r) for r in cursor.fetchall()]
+
+    def list_searches_for_article(self, article_id: int) -> list[dict[str, Any]]:
+        self.ensure_schema()
+        with self._transaction() as cursor:
+            cursor.execute(
+                """
+                SELECT s.*, sa.status AS search_status, sa.first_seen_at, sa.last_seen_at
+                FROM search_articles sa
+                JOIN searches s ON s.id = sa.search_id
+                WHERE sa.article_id = ?
+                ORDER BY sa.last_seen_at DESC
+                """,
+                (article_id,),
+            )
+            return [dict(r) for r in cursor.fetchall()]
+
+    def list_search_articles_page(
+        self,
+        search_id: int,
+        *,
+        cursor: str | None = None,
+        limit: int = 20,
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        self.ensure_schema()
+        params: list[Any] = [search_id]
+        where_cursor = ""
+        if cursor:
+            last_seen_at, last_article_id = _decode_page_cursor(cursor)
+            where_cursor = (
+                " AND (sa.last_seen_at < ? OR (sa.last_seen_at = ? AND sa.article_id < ?))"
+            )
+            params.extend([last_seen_at, last_seen_at, last_article_id])
+        params.append(limit + 1)
+        with self._transaction() as db_cursor:
+            db_cursor.execute(
+                f"""
+                SELECT a.*, sa.status AS search_status, sa.first_seen_at, sa.last_seen_at,
+                       sa.article_id
+                FROM search_articles sa
+                JOIN articles a ON a.id = sa.article_id
+                WHERE sa.search_id = ?{where_cursor}
+                ORDER BY sa.last_seen_at DESC, sa.article_id DESC
+                LIMIT ?
+                """,
+                params,
+            )
+            rows = [dict(r) for r in db_cursor.fetchall()]
+        has_more = len(rows) > limit
+        page = rows[:limit]
+        next_cursor = (
+            _encode_page_cursor(str(page[-1]["last_seen_at"]), int(page[-1]["article_id"]))
+            if has_more and page
+            else None
+        )
+        return page, next_cursor
+
+    @staticmethod
+    def _row_to_store_record(row: dict[str, Any]) -> StoreRecord:
+        return StoreRecord(
+            store_key=str(row["store_key"]),
+            display_name=str(row["display_name"]),
+            is_enabled=bool(row.get("is_enabled", 1)),
+            schedule_interval_seconds=row.get("schedule_interval_seconds"),
+            created_at=str(row.get("created_at") or ""),
+            updated_at=str(row.get("updated_at") or ""),
+        )
+
+    @staticmethod
+    def _row_to_notification_rule_record(
+        row: dict[str, Any], *, scope: str, scope_key: str
+    ) -> NotificationRuleRecord:
+        return NotificationRuleRecord(
+            id=int(row["id"]),
+            scope=scope,
+            scope_key=scope_key,
+            event_type=str(row["event_type"]),
+            mode=str(row["mode"]),
+            threshold_percent=row.get("threshold_percent"),
+            channel_kind=str(row.get("channel_kind") or "telegram"),
+            channel_config=_json_loads_dict(row.get("channel_config")),
+            is_enabled=bool(row.get("is_enabled", 1)),
+            updated_at=str(row.get("updated_at") or ""),
+        )
 
     @staticmethod
     def _upsert_search_article_cursor(

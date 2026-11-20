@@ -16,6 +16,8 @@ import scraper.runtime.orchestrator as orchestrator_module
 import scraper.jobs.loader as jobs_loader
 from aiohttp import ClientSession, ClientTimeout
 from scraper.runtime.config import RuntimeConfig
+from shared.config.scheduling import SchedulingDefaults
+from shared.settings.resolver import SettingsResolver
 from shared.articles.article import Article
 from shared.scraping.fetchers import AioHttpFetcher
 from shared.scraping.motor import Motor
@@ -61,6 +63,7 @@ class DummyMotor:
         self.provider_key = provider_key
         self.CONCURRENCY_LIMIT = concurrency_limit
         self.job_id = f"{provider_key}-job"
+        self.search_id = 0
         self.blocked_reason = None
         self._probe = probe
 
@@ -73,6 +76,7 @@ class CycleDummyMotor:
         self.provider_key = provider_key
         self.CONCURRENCY_LIMIT = concurrency_limit
         self.job_id = f"{provider_key}-cycle-job"
+        self.search_id = 0
         self.blocked_reason = None
         self.delay = delay
         self.started = 0
@@ -123,10 +127,16 @@ class CapturingAioHttpSession:
 def make_scrapper(
     motors: list[Any],
     runtime_config: RuntimeConfig | None = None,
+    settings_resolver: SettingsResolver | None = None,
 ) -> Scrapper:
     return Scrapper(
         motors=cast(list[Motor], motors),
         runtime_config=runtime_config or RuntimeConfig(backoff_initial=1, backoff_max=1),
+        settings_resolver=settings_resolver
+        or SettingsResolver(
+            backend=None,
+            scheduling_defaults=SchedulingDefaults(default_interval_seconds=0.01),
+        ),
     )
 
 
@@ -320,7 +330,7 @@ class ProviderCycleSchedulerTests(unittest.IsolatedAsyncioTestCase):
         fast = CycleDummyMotor("fast", delay=0.005)
         slow = CycleDummyMotor("slow", delay=0.2)
         scrapper = make_scrapper([fast, slow])
-        scrapper.sleep_time = 0.005
+        scrapper._tick_seconds = 0.005
 
         task = asyncio.create_task(scrapper.run())
         try:
@@ -341,7 +351,7 @@ class ProviderCycleSchedulerTests(unittest.IsolatedAsyncioTestCase):
         fast = CycleDummyMotor("fast", delay=0.005)
         slow = CycleDummyMotor("slow", delay=0.2)
         scrapper = make_scrapper([fast, slow])
-        scrapper.sleep_time = 0.005
+        scrapper._tick_seconds = 0.005
 
         task = asyncio.create_task(scrapper.run())
         try:
@@ -374,7 +384,7 @@ class ProviderCycleSchedulerTests(unittest.IsolatedAsyncioTestCase):
             [failing, healthy],
             RuntimeConfig(backoff_initial=0.05, backoff_max=0.05),
         )
-        scrapper.sleep_time = 0.005
+        scrapper._tick_seconds = 0.005
         original_scrape_with_limit = scrapper._scrape_with_limit
 
         async def scrape_with_scheduler_failure(motor) -> None:

@@ -504,7 +504,8 @@ class MySQLPersistenceBackendUnitTests(unittest.TestCase):
     """Verify MySQLPersistenceBackend SQL execution against mocked PyMySQL connections."""
 
     def test_mysql_schema_ddl_and_operations_execute_expected_sql(self) -> None:
-        self.assertEqual(len(MYSQL_SCHEMA_DDL), 8)
+        # 8 original tables + stores, store_notification_rules, job_notification_rules.
+        self.assertEqual(len(MYSQL_SCHEMA_DDL), 11)
         executed_sql: list[str] = []
 
         mock_cursor = MagicMock()

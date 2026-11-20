@@ -285,6 +285,8 @@ palacio_de_hierro/macbook.json
 More detail:
 - [Architecture](docs/ARCHITECTURE.md)
 - [Data Model](docs/DATA_MODEL.md)
+- [Configuration](docs/CONFIGURATION.md)
+- [API](docs/API.md)
 - [Amazon](docs/AMAZON.md)
 - [Mercado Libre](docs/MERCADO_LIBRE.md)
 - [Liverpool](docs/LIVERPOOL.md)

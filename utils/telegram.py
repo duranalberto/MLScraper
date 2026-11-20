@@ -79,36 +79,41 @@ _ENABLED = bool(_API_TOKEN and _CHAT_ID)
 _API_URL = f"https://api.telegram.org/bot{_API_TOKEN}/sendMessage" if _ENABLED else ""
 
 
-async def send_new_to_telegram(element: dict) -> None:
-    """Send a new-listing notification. No-op when credentials are missing."""
+async def send_new_to_telegram(element: dict, *, chat_id: Optional[str] = None) -> None:
+    """Send a new-listing notification. No-op when credentials are missing.
+
+    ``chat_id`` overrides the global default chat (e.g. a per-store/per-job
+    notification rule routing to a different Telegram chat); the bot token
+    itself is always the one global secret in ``config/telegram.yaml``.
+    """
     if not _ENABLED:
         return
     message = _format_new_item(element)
-    await _send_async(message)
+    await _send_async(message, chat_id=chat_id)
 
 
-async def send_price_drop_to_telegram(element: dict) -> None:
+async def send_price_drop_to_telegram(element: dict, *, chat_id: Optional[str] = None) -> None:
     """Send a price-drop notification. No-op when credentials are missing."""
     if not _ENABLED:
         return
     message = _format_price_drop(element)
     if message:
-        await _send_async(message)
+        await _send_async(message, chat_id=chat_id)
 
 
-async def _send_async(message: str) -> None:
+async def _send_async(message: str, *, chat_id: Optional[str] = None) -> None:
     """Dispatch message in a thread-pool executor so the event loop is never blocked."""
     loop = asyncio.get_running_loop()
-    await loop.run_in_executor(None, _send_sync, message)
+    await loop.run_in_executor(None, _send_sync, message, chat_id)
 
 
-def _send_sync(message: str) -> None:
+def _send_sync(message: str, chat_id: Optional[str] = None) -> None:
     """Blocking send — always called from a worker thread, never on the event loop."""
     try:
         response = _get_session().post(
             _API_URL,
             json={
-                "chat_id": _CHAT_ID,
+                "chat_id": chat_id or _CHAT_ID,
                 "parse_mode": "html",
                 "text": message,
                 "disable_web_page_preview": False,

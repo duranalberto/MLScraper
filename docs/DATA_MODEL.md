@@ -20,7 +20,7 @@ as legacy per-search JSON file storage below `DATA_PATH` (`./data`).
 
 ---
 
-## 2. Relational Database Schema (8 Tables)
+## 2. Relational Database Schema (11 Tables)
 
 The relational schema is defined in `utils/db.py` (`MYSQL_SCHEMA_DDL`):
 
@@ -38,7 +38,10 @@ The relational schema is defined in `utils/db.py` (`MYSQL_SCHEMA_DDL`):
    `UNIQUE (provider, job_id)` and `UNIQUE (storage_path)`.
    - Stores `is_enabled` (`1` for active jobs in `config/jobs.yaml`, `0` for
      archived jobs), `is_first_run`, `query_text`, `resolved_url`,
-     `filter_config` (JSON), `last_status`, `blocked_reason`, and `last_synced_at`.
+     `filter_config` (JSON), `last_status`, `blocked_reason`, `last_synced_at`,
+     and `schedule_interval_seconds` (nullable job-level scheduling override;
+     `NULL` inherits the store/system default, see
+     [CONFIGURATION.md](CONFIGURATION.md#scheduling-and-notification-overrides)).
 5. **`search_articles`**: Many-to-many join table (`PRIMARY KEY (search_id, article_id)`)
    recording per-search `status`, `hold_misses`, `first_seen_at`, and `last_seen_at`.
 6. **`notification_events`**: Persistent audit and deduplication log of alerts
@@ -53,6 +56,23 @@ The relational schema is defined in `utils/db.py` (`MYSQL_SCHEMA_DDL`):
    (`PRIMARY KEY (provider, cache_key)`), used by `provider/liverpool/urls.py`
    to fall back to the last known valid encrypted segment if the live endpoint
    is unreachable at startup.
+9. **`stores`**: One row per canonical store key (`PRIMARY KEY (store_key)`),
+   seeded on demand by the API from `shared/stores.py`. Holds `display_name`,
+   `is_enabled`, and `schedule_interval_seconds` (nullable store-level
+   scheduling override; `NULL` inherits the system default).
+10. **`store_notification_rules`**: Store-level notification rule overrides
+    (`UNIQUE (store_key, event_type)`), each row holding `mode`
+    (`off | always | threshold`), `threshold_percent`, `channel_kind`, and
+    `channel_config` (JSON — e.g. an overridden Telegram `chat_id`).
+11. **`job_notification_rules`**: Same shape as `store_notification_rules`,
+    scoped to one job (`UNIQUE (search_id, event_type)`, `FOREIGN KEY
+    (search_id) REFERENCES searches (id)`).
+
+`SettingsResolver` (`shared/settings/resolver.py`) resolves tables 9-11
+against the system YAML defaults (`config/scheduling.yaml`,
+`config/notifications.yaml`) to implement the system -> store -> job
+override hierarchy; see
+[CONFIGURATION.md](CONFIGURATION.md#scheduling-and-notification-overrides).
 
 ---
 
