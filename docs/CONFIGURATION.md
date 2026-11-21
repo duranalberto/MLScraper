@@ -136,16 +136,16 @@ and write them live, and a database is the safe place for concurrent writes
 that must persist across restarts. This is why every endpoint below
 `/health` requires a database persistence backend — see [API.md](API.md).
 
-The backend is selected by environment variables read in
-`utils/db.py::DatabaseConfig.from_env()`: `PERSISTENCE_BACKEND`
-(`auto` | `mysql` | `sqlite` | `none`, default `auto`), and for MySQL
-`DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`; for `sqlite`,
-`SQLITE_DB_PATH` (default `:memory:`). `auto` uses MySQL when reachable,
-otherwise falls back to the legacy per-job JSON files under `DATA_PATH` —
-in that fallback mode the override hierarchy still works for the
-*scheduler* (system/store/job resolution degrades gracefully to system
-defaults with no store/job rows to read), but the new API endpoints need an
-actual database to query, so they return `503` until one is configured.
+A database is mandatory — there is no file-based fallback. The backend is
+selected by environment variables read in
+`utils/db/models.py::DatabaseConfig.from_env()`: `PERSISTENCE_BACKEND`
+(`auto` | `mysql` | `sqlite`, default `auto`), and for MySQL `DB_HOST`,
+`DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`; for `sqlite`,
+`SQLITE_DB_PATH` (default `:memory:`). `auto` uses MySQL when reachable and
+otherwise raises at startup; set `PERSISTENCE_BACKEND=sqlite` for a
+local/test database instead of relying on a reachable MySQL server. The API
+endpoints still return `503` rather than crashing when the database becomes
+unreachable mid-run — see [API.md](API.md).
 
 All three levels are resolved by `shared/settings/resolver.py::SettingsResolver`,
 which both the scheduler (`scraper/runtime/orchestrator.py`) and the API read
@@ -183,13 +183,3 @@ still route to a *different* chat by setting `channel_config: {"chat_id":
 "..."}` on that rule (see `PATCH /api/stores/{store_key}/settings` and
 `PATCH /api/jobs/{search_id}/settings` in [API.md](API.md)) — the same bot
 token is reused to send to that chat.
-
-## Data Path
-
-`utils/file_manager.py` reads `DATA_PATH` from the environment. If it is not set,
-the app uses `./data`. Set `DATA_PATH` to point runtime JSON storage at another
-directory. Storage paths must stay relative to `DATA_PATH`.
-
-The historical tracked archive `data/data.zip` is left untouched by normal
-config/helper maintenance. Remove it from tracking only as part of an explicit
-data cleanup.

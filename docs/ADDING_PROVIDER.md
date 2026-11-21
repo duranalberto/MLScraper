@@ -1,6 +1,6 @@
 # Adding a Provider
 
-Follow the existing registry and motor pattern. Keep provider-specific parsing
+Follow the existing factory-map and motor pattern. Keep provider-specific parsing
 inside the new provider package, and split parser helpers there when a provider
 needs multiple parsing modes or pagination helpers.
 
@@ -10,9 +10,11 @@ needs multiple parsing modes or pagination helpers.
 2. Add a motor class that subclasses `shared.scraping.motor.Motor`.
 3. Set `PROVIDER_KEY` on the motor.
 4. Implement `scrape_page(self, body)` and return `(items, next_url)`.
-5. Register a factory in `scraper/jobs/factories.py` with a short provider key.
-   Factory signatures must include `job_id`, `url`, and `query`.
-6. Add any enum coercion needed by YAML jobs in `scraper/jobs/loader.py`.
+5. Add a factory function to `scraper/jobs/factories.py` and key it by the
+   provider's short key in `DEFAULT_FACTORIES`. Factory signatures must
+   include `job_id`, `url`, and `query`.
+6. Add any enum coercion needed by YAML jobs to `_PROVIDER_FIELD_COERCERS` in
+   `scraper/jobs/loader.py`.
 7. Add default or provider-specific policy in `config/motors.yaml`.
 8. Add a safe example job to `config/jobs.yaml.example`.
 9. Add parser and configuration tests in `tests/`.
@@ -50,8 +52,9 @@ Optional item fields:
 
 ## Storage Paths
 
-Factories build relative paths below `DATA_PATH`. Use stable, descriptive paths
-grouped by provider:
+`storage_path` is a stable, unique identifier for a search — it is the
+`searches.storage_path` unique key in the database, not a filesystem path.
+Factories build it as a descriptive, provider-grouped string:
 
 ```text
 provider_name/job-id.json

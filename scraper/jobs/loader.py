@@ -5,7 +5,7 @@ YAML Job Catalogue Loader
 ─────────────────────────
 Loads scraping job entries from a YAML file and coerces provider-specific
 string values (category, seller, and provider page names) into their proper
-enum types using an Open/Closed provider field-coercer registry.
+enum types using a per-provider field-coercer lookup.
 """
 
 from __future__ import annotations
@@ -32,15 +32,6 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG_PATH = _REPO_ROOT / "config" / "jobs.yaml"
 
 ProviderFieldCoercer = Callable[[dict, dict], dict | None]
-_PROVIDER_FIELD_COERCERS: dict[str, ProviderFieldCoercer] = {}
-
-
-def register_field_coercer(provider: str, coercer: ProviderFieldCoercer) -> None:
-    """Register a YAML field coercer for ``provider`` (Open/Closed extension point)."""
-    key = provider.strip()
-    if not key:
-        raise ValueError("Provider key cannot be blank.")
-    _PROVIDER_FIELD_COERCERS[key] = coercer
 
 
 def _coerce_enum(raw: str, entry: dict, enum_type, field_name: str):
@@ -219,14 +210,16 @@ def _coerce_ph_fields(clean: dict, entry: dict) -> dict | None:
     return clean
 
 
-register_field_coercer("ml", _coerce_ml_fields)
-register_field_coercer("az", _coerce_az_fields)
-register_field_coercer("lv", _coerce_lv_fields)
-register_field_coercer("ph", _coerce_ph_fields)
+_PROVIDER_FIELD_COERCERS: dict[str, ProviderFieldCoercer] = {
+    "ml": _coerce_ml_fields,
+    "az": _coerce_az_fields,
+    "lv": _coerce_lv_fields,
+    "ph": _coerce_ph_fields,
+}
 
 
 def _coerce_provider_fields(clean: dict, entry: dict) -> dict | None:
-    """Coerce provider-owned YAML fields using the registered provider coercer."""
+    """Coerce provider-owned YAML fields using the provider's field coercer."""
     provider = clean["provider"]
     coercer = _PROVIDER_FIELD_COERCERS.get(provider)
     if coercer is None:

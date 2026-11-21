@@ -1,35 +1,31 @@
 from __future__ import annotations
 
-from pathlib import Path
-from tempfile import TemporaryDirectory
-from typing import Any
-from unittest.mock import patch
+from contextlib import contextmanager
+from typing import Iterator
+
+from shared.articles.catalog import reset_provider_catalogs
+from utils.db import SQLitePersistenceBackend, set_persistence_backend
 
 
-class PatchedDataPath:
-    """Patch persistence modules to use an isolated temporary data root."""
+@contextmanager
+def empty_article_storage() -> Iterator[None]:
+    """Give Motor construction a fresh, empty in-memory SQLite backend.
 
-    def __init__(self) -> None:
-        self._tmp = TemporaryDirectory()
-        self.path = Path(self._tmp.name)
-        self._patches: list[Any] = []
-
-    def __enter__(self) -> Path:
-        import utils.file_manager as file_manager
-
-        self._patches = [
-            patch.object(file_manager, "DATA_PATH", self.path),
-        ]
-        for active_patch in self._patches:
-            active_patch.start()
-        return self.path
-
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        for active_patch in reversed(self._patches):
-            active_patch.stop()
-        self._tmp.cleanup()
-
-
-def empty_article_storage():
-    """Patch article loading so Motor construction is independent of local data."""
-    return patch("shared.articles.repository.read_json_file", return_value=[])
+    A database is mandatory (see ``utils/db/registry.py``), so tests that
+    build a real provider ``Motor`` need *some* active backend rather than
+    local data on disk. A throwaway ``:memory:`` SQLite database gives the
+    same "starts with nothing" guarantee the old JSON-file mock gave, without
+    touching the filesystem or a real MySQL server.
+    """
+    backend = SQLitePersistenceBackend(":memory:")
+    backend.ensure_schema()
+    set_persistence_backend(backend)
+    try:
+        yield
+    finally:
+        # Clear the *global* lookaside so the next test starts fresh. Don't
+        # close `backend` here: a motor constructed inside this block keeps
+        # its own direct reference and may still use it after the block exits
+        # (e.g. `await motor.scrape(...)` called outside the `with`).
+        set_persistence_backend(None)
+        reset_provider_catalogs()

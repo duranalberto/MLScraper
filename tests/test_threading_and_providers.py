@@ -14,11 +14,14 @@ from unittest.mock import AsyncMock, patch
 
 import scraper.runtime.orchestrator as orchestrator_module
 import scraper.jobs.loader as jobs_loader
+import scraper.runtime.concurrency as concurrency_module
 from aiohttp import ClientSession, ClientTimeout
 from scraper.runtime.config import RuntimeConfig
+from scraper.runtime.notifications import NotificationDispatcher
 from shared.config.scheduling import SchedulingDefaults
 from shared.settings.resolver import SettingsResolver
 from shared.articles.article import Article
+from shared.scraping import motor_config
 from shared.scraping.fetchers import AioHttpFetcher
 from shared.scraping.motor import Motor
 from scraper.runtime.orchestrator import Scrapper
@@ -130,6 +133,7 @@ def make_scrapper(
     settings_resolver: SettingsResolver | None = None,
 ) -> Scrapper:
     return Scrapper(
+        notifier=NotificationDispatcher(orchestrator_module.logger),
         motors=cast(list[Motor], motors),
         runtime_config=runtime_config or RuntimeConfig(backoff_initial=1, backoff_max=1),
         settings_resolver=settings_resolver
@@ -275,7 +279,9 @@ class ProviderConcurrencyTests(unittest.IsolatedAsyncioTestCase):
         motors = [DummyMotor("ml", 1, probe) for _ in range(3)]
         scrapper = make_scrapper(motors)
 
-        await asyncio.gather(*(scrapper._scrape_with_limit(cast(Motor, motor)) for motor in motors))
+        await asyncio.gather(
+            *(scrapper._limiter.run(cast(Motor, motor), scrapper._broadcast) for motor in motors)
+        )
 
         self.assertEqual(probe.max_by_provider["ml"], 1)
         self.assertEqual(scrapper.health["providers"]["ml"]["configured_limit"], 1)
@@ -285,7 +291,9 @@ class ProviderConcurrencyTests(unittest.IsolatedAsyncioTestCase):
         motors = [DummyMotor("lv", 2, probe) for _ in range(3)]
         scrapper = make_scrapper(motors)
 
-        await asyncio.gather(*(scrapper._scrape_with_limit(cast(Motor, motor)) for motor in motors))
+        await asyncio.gather(
+            *(scrapper._limiter.run(cast(Motor, motor), scrapper._broadcast) for motor in motors)
+        )
 
         self.assertEqual(probe.max_by_provider["lv"], 2)
         self.assertEqual(scrapper.health["providers"]["lv"]["configured_limit"], 2)
@@ -298,7 +306,9 @@ class ProviderConcurrencyTests(unittest.IsolatedAsyncioTestCase):
         ]
         scrapper = make_scrapper(motors)
 
-        await asyncio.gather(*(scrapper._scrape_with_limit(cast(Motor, motor)) for motor in motors))
+        await asyncio.gather(
+            *(scrapper._limiter.run(cast(Motor, motor), scrapper._broadcast) for motor in motors)
+        )
 
         self.assertEqual(probe.max_by_provider["ml"], 1)
         self.assertEqual(probe.max_by_provider["az"], 1)
@@ -308,7 +318,7 @@ class ProviderConcurrencyTests(unittest.IsolatedAsyncioTestCase):
         probe = Probe()
         scrapper = make_scrapper([DummyMotor("bad", 0, probe)])
 
-        scrapper._get_provider_semaphore("bad", 0)
+        scrapper._limiter.configured_limit("bad", 0)
 
         self.assertEqual(scrapper.health["providers"]["bad"]["configured_limit"], 1)
 
@@ -322,7 +332,7 @@ class ProviderConcurrencyTests(unittest.IsolatedAsyncioTestCase):
         source = Path(orchestrator_module.__file__).read_text(encoding="utf-8")
 
         self.assertNotIn("MAX_CONCURRENT_MOTORS", source)
-        self.assertEqual(orchestrator_module.DEFAULT_PROVIDER_CONCURRENCY, 1)
+        self.assertEqual(concurrency_module.DEFAULT_PROVIDER_CONCURRENCY, 1)
 
 
 class ProviderCycleSchedulerTests(unittest.IsolatedAsyncioTestCase):
@@ -385,14 +395,14 @@ class ProviderCycleSchedulerTests(unittest.IsolatedAsyncioTestCase):
             RuntimeConfig(backoff_initial=0.05, backoff_max=0.05),
         )
         scrapper._tick_seconds = 0.005
-        original_scrape_with_limit = scrapper._scrape_with_limit
+        original_run = scrapper._limiter.run
 
-        async def scrape_with_scheduler_failure(motor) -> None:
+        async def run_with_scheduler_failure(motor, broadcast) -> None:
             if motor.provider_key == "failing":
                 raise RuntimeError("scheduler boom")
-            await original_scrape_with_limit(motor)
+            await original_run(motor, broadcast)
 
-        scrapper._scrape_with_limit = scrape_with_scheduler_failure
+        scrapper._limiter.run = run_with_scheduler_failure
 
         task = asyncio.create_task(scrapper.run())
         try:
@@ -557,7 +567,7 @@ class FetchStrategyConfigTests(unittest.TestCase):
 
     def test_invalid_fetch_strategy_raises_clear_error(self) -> None:
         with self.assertRaisesRegex(ValueError, "FETCH_STRATEGY"):
-            Motor._coerce_fetch_strategy("spaceship")
+            motor_config.coerce_fetch_strategy("spaceship")
 
 
 class FetchDelegationTests(unittest.IsolatedAsyncioTestCase):

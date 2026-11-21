@@ -4,9 +4,22 @@ import unittest
 from typing import Any, cast
 
 from shared.articles.article import Article, MAX_HISTORY, StatusHistory
+from shared.articles.catalog import ProviderCatalog
+from shared.articles.dominance import compute_dominant_status
 from shared.articles.lifecycle import ArticleLifecycle
 from shared.articles.status import Status
 from shared.articles.stream import Stream
+from utils.db import SearchArticleState, SQLitePersistenceBackend
+
+
+def _membership(status: Status, hold_misses: int = 0) -> SearchArticleState:
+    return SearchArticleState(
+        search_id=1,
+        article_id=1,
+        identifier="id-1",
+        status=status.value,
+        hold_misses=hold_misses,
+    )
 
 
 class ArticleTests(unittest.TestCase):
@@ -79,12 +92,16 @@ class ArticleTests(unittest.TestCase):
 
 
 class ArticleLifecycleStateTests(unittest.TestCase):
+    """``ArticleLifecycle`` always delegates to a :class:`ProviderCatalog`, so these
+    give it a throwaway in-memory one rather than a real provider's shared catalog."""
+
     def _lifecycle(self) -> tuple[ArticleLifecycle, Stream, Stream, Stream]:
         active = Stream(Status.active)
         on_hold = Stream(Status.on_hold)
         finished = Stream(Status.finished)
+        catalog = ProviderCatalog("test", backend=SQLitePersistenceBackend(":memory:"))
         return (
-            ArticleLifecycle(active, on_hold, finished, Article.create, 2),
+            ArticleLifecycle(active, on_hold, finished, Article.create, 2, catalog=catalog),
             active,
             on_hold,
             finished,
@@ -175,3 +192,51 @@ class StreamIndexedOperationsTests(unittest.TestCase):
         stream.clear()
         self.assertEqual(len(stream), 0)
         self.assertNotIn(a2, stream)
+
+
+class DominantStatusTests(unittest.TestCase):
+    """Strict Status Dominance: active > on_hold > finished across search memberships."""
+
+    def test_active_wins_over_on_hold_and_finished(self) -> None:
+        status, hold_misses = compute_dominant_status(
+            [
+                _membership(Status.finished),
+                _membership(Status.on_hold, hold_misses=2),
+                _membership(Status.active),
+            ]
+        )
+
+        self.assertEqual(status, Status.active)
+        self.assertEqual(hold_misses, 0)
+
+    def test_on_hold_wins_over_finished_and_uses_minimum_hold_misses(self) -> None:
+        status, hold_misses = compute_dominant_status(
+            [
+                _membership(Status.finished),
+                _membership(Status.on_hold, hold_misses=3),
+                _membership(Status.on_hold, hold_misses=1),
+            ]
+        )
+
+        self.assertEqual(status, Status.on_hold)
+        self.assertEqual(hold_misses, 1)
+
+    def test_on_hold_with_zero_hold_misses_floors_to_one(self) -> None:
+        status, hold_misses = compute_dominant_status([_membership(Status.on_hold, hold_misses=0)])
+
+        self.assertEqual(status, Status.on_hold)
+        self.assertEqual(hold_misses, 1)
+
+    def test_finished_only_when_every_state_is_finished(self) -> None:
+        status, hold_misses = compute_dominant_status(
+            [_membership(Status.finished), _membership(Status.finished)]
+        )
+
+        self.assertEqual(status, Status.finished)
+        self.assertEqual(hold_misses, 0)
+
+    def test_empty_states_is_treated_as_finished(self) -> None:
+        status, hold_misses = compute_dominant_status([])
+
+        self.assertEqual(status, Status.finished)
+        self.assertEqual(hold_misses, 0)

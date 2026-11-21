@@ -9,22 +9,15 @@ from utils.db import PersistenceBackend, get_persistence_backend
 
 
 def require_backend() -> PersistenceBackend:
-    """Return the active persistence backend, or 503 when none is configured.
+    """Return the active persistence backend, or 503 when none is reachable.
 
     The system -> store -> job override hierarchy needs a database to store
     store/job overrides, so every endpoint beyond ``/health`` requires one.
     """
-    backend = get_persistence_backend()
-    if backend is None:
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                "A database persistence backend is required for this endpoint. "
-                "Set PERSISTENCE_BACKEND=mysql or sqlite and the DB_* environment "
-                "variables, see docs/CONFIGURATION.md."
-            ),
-        )
-    return backend
+    try:
+        return get_persistence_backend()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 def ensure_store_seeded(backend: PersistenceBackend, store_key: str) -> None:

@@ -20,7 +20,7 @@ from provider.mercado_libre.options import State
 from provider.palacio_de_hierro.options import Page as PalacioPage
 from scraper.jobs import factories
 from scraper.jobs.loader import load_jobs
-from scraper.jobs.registry import MotorRegistry
+from scraper.jobs.registry import build_motors
 from tests.helpers import empty_article_storage
 
 
@@ -435,24 +435,20 @@ class FactoryTests(unittest.TestCase):
         )
 
     def test_default_factories_build_expected_provider_storage_paths(self) -> None:
-        registry = MotorRegistry()
-        factories.register_default_factories(registry)
-        registry.register_many(
-            [
-                {
-                    "provider": "ml",
-                    "job_id": "Nintendo DS",
-                    "query": "Nintendo DS",
-                    "category": Category.videojuegos,
-                },
-                {"provider": "az", "job_id": "iPhone", "seller": Seller.amazon_mx},
-                {"provider": "lv", "job_id": "LV Laptops", "url": "https://example.test/lv"},
-                {"provider": "ph", "job_id": "PH Apple", "url": "https://example.test/ph"},
-            ]
-        )
+        entries = [
+            {
+                "provider": "ml",
+                "job_id": "Nintendo DS",
+                "query": "Nintendo DS",
+                "category": Category.videojuegos,
+            },
+            {"provider": "az", "job_id": "iPhone", "seller": Seller.amazon_mx},
+            {"provider": "lv", "job_id": "LV Laptops", "url": "https://example.test/lv"},
+            {"provider": "ph", "job_id": "PH Apple", "url": "https://example.test/ph"},
+        ]
 
         with empty_article_storage():
-            motors = registry.build()
+            motors = build_motors(entries, factories.DEFAULT_FACTORIES)
 
         self.assertEqual(
             [motor.storage_path for motor in motors],
@@ -759,67 +755,25 @@ class FactoryTests(unittest.TestCase):
         self.assertEqual(ph_motor.url, "https://example.test/ph")
 
 
-class MotorRegistryTests(unittest.TestCase):
-    def test_register_requires_provider_key(self) -> None:
-        registry = MotorRegistry()
-
-        with self.assertRaisesRegex(ValueError, "provider"):
-            registry.register({"job_id": "missing"})
-
-    def test_build_skips_unknown_provider_and_factory_errors(self) -> None:
-        registry = MotorRegistry()
+class BuildMotorsTests(unittest.TestCase):
+    def test_build_motors_skips_missing_provider_unknown_provider_and_factory_errors(
+        self,
+    ) -> None:
         ok_factory = cast(Any, lambda job_id, url=None, query=None: {"job_id": job_id})
-        registry.factory("ok")(ok_factory)
 
         def failing_factory(
             job_id: str, url: str | None = None, query: str | None = None
         ) -> object:
             raise RuntimeError("boom")
 
-        registry.factory("bad")(failing_factory)  # type: ignore[arg-type]
-        registry.register_many(
+        motors = build_motors(
             [
+                {"job_id": "no-provider-key"},
                 {"provider": "missing", "job_id": "skip"},
                 {"provider": "bad", "job_id": "skip"},
                 {"provider": "ok", "job_id": "keep"},
-            ]
+            ],
+            {"ok": ok_factory, "bad": cast(Any, failing_factory)},
         )
 
-        motors = registry.build()
-
         self.assertEqual(motors, [{"job_id": "keep"}])
-
-    def test_clear_entries_preserves_factories(self) -> None:
-        registry = MotorRegistry()
-        ok_factory = cast(Any, lambda job_id, url=None, query=None: {"job_id": job_id})
-        registry.factory("ok")(ok_factory)
-        registry.register({"provider": "ok", "job_id": "one"})
-        registry.clear_entries()
-        registry.register({"provider": "ok", "job_id": "two"})
-
-        self.assertEqual(registry.providers, ["ok"])
-        self.assertEqual(registry.build(), [{"job_id": "two"}])
-
-    def test_factory_registration_requires_job_contract_parameters(self) -> None:
-        registry = MotorRegistry()
-
-        with self.assertRaisesRegex(ValueError, "must declare job contract parameters"):
-            registry.factory("bad")(lambda job_id: {"job_id": job_id})  # type: ignore[return-value]
-
-        def positional_only(job_id, /, url=None, query=None):  # type: ignore[no-untyped-def]
-            return {"job_id": job_id}
-
-        with self.assertRaisesRegex(ValueError, "must not be positional-only"):
-            registry.factory("bad2")(positional_only)  # type: ignore[arg-type]
-
-    def test_factory_registration_accepts_job_contract_parameters(self) -> None:
-        registry = MotorRegistry()
-
-        def valid_factory(
-            job_id: str, url: str | None = None, query: str | None = None, **_
-        ) -> dict:
-            return {"job_id": job_id}
-
-        registry.factory("ok")(valid_factory)  # type: ignore[arg-type]
-        registry.register({"provider": "ok", "job_id": "keep"})
-        self.assertEqual(registry.build(), [{"job_id": "keep"}])

@@ -7,7 +7,7 @@ import urllib.parse
 
 import requests
 
-from utils.db import get_persistence_backend
+from utils.db import get_active_backend
 
 from .options import (
     Brand,
@@ -370,7 +370,7 @@ def _resolve_seller_filtered_segment(
     page = Page[page_name] if page_name else None
     query_value = _query_value(query)
     cache_key = f"{query_value}::{page_name}"
-    backend = get_persistence_backend(auto_init=False)
+    backend = get_active_backend()
 
     try:
         post_fn = _get_session().post if requests.post is _ORIGINAL_REQUESTS_POST else requests.post

@@ -24,17 +24,7 @@ from utils.db import ScrapeRunRecord, get_persistence_backend
 
 from . import motor_config
 from .fetchers import get_fetcher
-from .motor_config import (
-    apply_motor_config,
-    coerce_bool,
-    coerce_fetch_strategy,
-    coerce_int,
-    coerce_optional_str,
-    coerce_page_delay,
-    coerce_string_tuple,
-    get_setting,
-    lookup_class_config,
-)
+from .motor_config import apply_motor_config
 from .page_strategy import PageScrapeResult, PageScrapeStrategy
 
 logger = logging.getLogger(__name__)
@@ -68,8 +58,6 @@ class Motor(ABC):
         debug: bool = True,
         *,
         page_strategy: PageScrapeStrategy | None = None,
-        repository: ArticleRepository | None = None,
-        lifecycle: ArticleLifecycle | None = None,
         catalog: ProviderCatalog | None = None,
         query_text: str | None = None,
         filter_config: dict[str, Any] | None = None,
@@ -95,29 +83,23 @@ class Motor(ABC):
             page_strategy if page_strategy is not None else self.PAGE_STRATEGY
         )
 
-        self._apply_config()
+        apply_motor_config(self)
 
-        resolved_catalog = catalog
-        if resolved_catalog is None and repository is None and lifecycle is None:
-            backend = get_persistence_backend()
-            if backend is not None:
-                resolved_catalog = get_provider_catalog(self.provider_key, backend=backend)
+        self.catalog: ProviderCatalog = catalog or get_provider_catalog(
+            self.provider_key, backend=get_persistence_backend()
+        )
+        self.catalog.ensure_hydrated(self.create_article)
+        search_rec = self.catalog.register_search(
+            job_id=self.job_id,
+            storage_path=self.storage_path,
+            resolved_url=self.url,
+            query_text=self.query_text,
+            filter_config=self.filter_config,
+            is_enabled=True,
+        )
+        self.search_id: int = search_rec.id
 
-        self.catalog: ProviderCatalog | None = resolved_catalog
-        self.search_id: int = 0
-        if self.catalog is not None:
-            self.catalog.ensure_hydrated(self.create_article)
-            search_rec = self.catalog.register_search(
-                job_id=self.job_id,
-                storage_path=self.storage_path,
-                resolved_url=self.url,
-                query_text=self.query_text,
-                filter_config=self.filter_config,
-                is_enabled=True,
-            )
-            self.search_id = search_rec.id
-
-        self._repository = repository or ArticleRepository(
+        self._repository = ArticleRepository(
             self.storage_path,
             self.active,
             self.on_hold,
@@ -127,7 +109,7 @@ class Motor(ABC):
             catalog=self.catalog,
             search_id=self.search_id,
         )
-        self._lifecycle = lifecycle or ArticleLifecycle(
+        self._lifecycle = ArticleLifecycle(
             self.active,
             self.on_hold,
             self.finished,
@@ -139,40 +121,6 @@ class Motor(ABC):
 
         self.load_from_file()
         self.is_first_run = len(self.get_all()) == 0
-
-    def _apply_config(self) -> None:
-        apply_motor_config(self)
-
-    @staticmethod
-    def _lookup_class_config(config: dict[str, Any], class_name: str) -> dict[str, Any]:
-        return lookup_class_config(config, class_name)
-
-    def _get_setting(self, key: str, class_config: dict[str, Any]) -> Any:
-        return get_setting(self, key, class_config)
-
-    @staticmethod
-    def _coerce_page_delay(value: Any) -> Tuple[float, float]:
-        return coerce_page_delay(value)
-
-    @staticmethod
-    def _coerce_bool(value: Any) -> bool:
-        return coerce_bool(value)
-
-    @staticmethod
-    def _coerce_int(value: Any) -> int:
-        return coerce_int(value)
-
-    @staticmethod
-    def _coerce_fetch_strategy(value: Any) -> str:
-        return coerce_fetch_strategy(value)
-
-    @staticmethod
-    def _coerce_optional_str(value: Any) -> str | None:
-        return coerce_optional_str(value)
-
-    @staticmethod
-    def _coerce_string_tuple(value: Any) -> tuple[str, ...]:
-        return coerce_string_tuple(value)
 
     async def _fetch(
         self,
@@ -270,7 +218,7 @@ class Motor(ABC):
                     self.job_id,
                     len(results),
                 )
-        elif self.catalog is not None and self.catalog.backend is not None and self.search_id > 0:
+        elif self.search_id > 0:
             await self.save_to_file()
 
     def scrape_page(self, body: dict) -> Tuple[List[Any], Optional[str]]:
@@ -442,14 +390,7 @@ class Motor(ABC):
         resolved_epoch = (
             fetched_epoch if fetched_epoch is not None else self._last_page_fetched_epoch
         )
-        if self.catalog is not None:
-            return self._lifecycle.save(
-                item,
-                to_status,
-                at_beginning,
-                fetched_epoch=resolved_epoch,
-            )
-        return self._lifecycle.save(item, to_status, at_beginning)
+        return self._lifecycle.save(item, to_status, at_beginning, fetched_epoch=resolved_epoch)
 
     @staticmethod
     def is_article(obj: Any) -> bool:
@@ -467,51 +408,41 @@ class Motor(ABC):
     def load_from_file(self) -> None:
         self._repository.load()
 
-    def _load_record(self, record: Any, seen_identifiers: set[str]) -> Optional[Article]:
-        return self._repository._load_record(record, seen_identifiers)
-
     async def save_to_file(self) -> None:
-        if self.catalog is not None and self.catalog.backend is not None and self.search_id > 0:
-            try:
-                now_loop = asyncio.get_running_loop().time()
-            except RuntimeError:
-                now_loop = 0.0
-            cycle_status = (
-                "blocked"
-                if self.blocked_reason and self.blocked_until > now_loop
-                else ("incomplete" if self._scrape_incomplete else "ok")
-            )
-            started_at = getattr(self, "_last_cycle_started_at", str(datetime_lib.now()))
-            start_clock = getattr(self, "_last_cycle_start_clock", time.time())
-            scraped_count = getattr(self, "_last_cycle_scraped_count", len(self.active))
-            run_record = ScrapeRunRecord(
-                search_id=self.search_id,
-                provider=self.provider_key,
-                started_at=started_at,
-                finished_at=str(datetime_lib.now()),
-                duration_s=round(max(0.0, time.time() - start_clock), 4),
-                pages_fetched=self._cycle_pages_fetched,
-                scraped_count=scraped_count,
-                new_count=self._cycle_new_count,
-                updated_count=self._cycle_updated_count,
-                missing_count=self._cycle_missing_count,
-                status=cycle_status,
-                error_reason=self.blocked_reason,
-            )
-            await self._repository.save(
-                self.get_all(),
-                is_first_run=self.is_first_run,
-                last_status=cycle_status,
-                blocked_reason=self.blocked_reason,
-                global_status_updates=self._lifecycle.consume_pending_global_updates(),
-                scrape_run=run_record,
-            )
-            return
-
-        await self._repository.save(self.get_all())
-
-    def _dump_state(self) -> str:
-        return self._repository.dump(self.get_all())
+        try:
+            now_loop = asyncio.get_running_loop().time()
+        except RuntimeError:
+            now_loop = 0.0
+        cycle_status = (
+            "blocked"
+            if self.blocked_reason and self.blocked_until > now_loop
+            else ("incomplete" if self._scrape_incomplete else "ok")
+        )
+        started_at = getattr(self, "_last_cycle_started_at", str(datetime_lib.now()))
+        start_clock = getattr(self, "_last_cycle_start_clock", time.time())
+        scraped_count = getattr(self, "_last_cycle_scraped_count", len(self.active))
+        run_record = ScrapeRunRecord(
+            search_id=self.search_id,
+            provider=self.provider_key,
+            started_at=started_at,
+            finished_at=str(datetime_lib.now()),
+            duration_s=round(max(0.0, time.time() - start_clock), 4),
+            pages_fetched=self._cycle_pages_fetched,
+            scraped_count=scraped_count,
+            new_count=self._cycle_new_count,
+            updated_count=self._cycle_updated_count,
+            missing_count=self._cycle_missing_count,
+            status=cycle_status,
+            error_reason=self.blocked_reason,
+        )
+        await self._repository.save(
+            self.get_all(),
+            is_first_run=self.is_first_run,
+            last_status=cycle_status,
+            blocked_reason=self.blocked_reason,
+            global_status_updates=self._lifecycle.consume_pending_global_updates(),
+            scrape_run=run_record,
+        )
 
     def get_all(self) -> List[Article]:
         return list(self.active) + list(self.on_hold) + list(self.finished)

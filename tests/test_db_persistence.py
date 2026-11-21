@@ -597,3 +597,83 @@ class MySQLPersistenceBackendUnitTests(unittest.TestCase):
         self.assertTrue(
             any("CREATE TABLE IF NOT EXISTS provider_url_cache" in s for s in executed_sql)
         )
+
+
+class CasUpdateArticlePriceToleranceTests(unittest.TestCase):
+    """``cas_update_article`` (shared in ``RelationalPersistenceBackend``) treats a price
+    change smaller than 0.0001 as unchanged, identically for every backend."""
+
+    def setUp(self) -> None:
+        self.backend = SQLitePersistenceBackend(":memory:")
+        self.addCleanup(self.backend.close)
+        self.article_id, _, _ = self.backend.insert_or_get_article(
+            provider="az",
+            identifier="SKU-1",
+            title="Widget",
+            price=100.0,
+            initial_price=100.0,
+            lowest_price=100.0,
+            lowest_price_at="2026-11-01",
+            highest_price=100.0,
+            highest_price_at="2026-11-01",
+            url="https://example.test/widget",
+            status="active",
+            hold_misses=0,
+            created_at="2026-11-01",
+            last_updated=None,
+            last_fetched_epoch=1.0,
+        )
+
+    def test_sub_tolerance_price_difference_is_not_a_change(self) -> None:
+        cas_ok, _ = self.backend.cas_update_article(
+            article_id=self.article_id,
+            new_title="Widget",
+            new_price=100.00001,
+            lowest_price=100.0,
+            lowest_price_at="2026-11-01",
+            highest_price=100.00001,
+            highest_price_at="2026-11-02",
+            url="https://example.test/widget",
+            status="active",
+            hold_misses=0,
+            last_updated="2026-11-02",
+            last_fetched_epoch=2.0,
+        )
+
+        self.assertFalse(cas_ok)
+
+    def test_above_tolerance_price_difference_is_a_change(self) -> None:
+        cas_ok, _ = self.backend.cas_update_article(
+            article_id=self.article_id,
+            new_title="Widget",
+            new_price=100.01,
+            lowest_price=100.0,
+            lowest_price_at="2026-11-01",
+            highest_price=100.01,
+            highest_price_at="2026-11-02",
+            url="https://example.test/widget",
+            status="active",
+            hold_misses=0,
+            last_updated="2026-11-02",
+            last_fetched_epoch=2.0,
+        )
+
+        self.assertTrue(cas_ok)
+
+    def test_title_only_change_is_still_a_change(self) -> None:
+        cas_ok, _ = self.backend.cas_update_article(
+            article_id=self.article_id,
+            new_title="Widget Pro",
+            new_price=100.0,
+            lowest_price=100.0,
+            lowest_price_at="2026-11-01",
+            highest_price=100.0,
+            highest_price_at="2026-11-01",
+            url="https://example.test/widget",
+            status="active",
+            hold_misses=0,
+            last_updated="2026-11-02",
+            last_fetched_epoch=2.0,
+        )
+
+        self.assertTrue(cas_ok)

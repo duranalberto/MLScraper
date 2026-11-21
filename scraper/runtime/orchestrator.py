@@ -12,20 +12,10 @@ from typing import Any, Sequence
 
 from scraper.api.websocket import JobStreamHub, get_job_stream_hub
 from scraper.jobs.generator import get_motors
+from scraper.runtime.concurrency import ProviderConcurrencyLimiter
 from scraper.runtime.config import RuntimeConfig, load_runtime_config
+from scraper.runtime.health import ProviderHealthTracker
 from scraper.runtime.notifications import NotificationDispatcher, NotificationObserver
-from scraper.runtime.provider_health import (
-    ensure_provider_cycle_health,
-    initial_health,
-    refresh_provider_health,
-)
-from scraper.runtime.provider_runtime import (
-    DEFAULT_PROVIDER_CONCURRENCY,
-    configured_provider_limit,
-    get_provider_semaphore,
-    scrape_with_limit,
-)
-from scraper.runtime.telegram_notifications import TelegramNotifier
 from shared.scraping.fetchers import close_fetchers
 from shared.scraping.motor import Motor
 from shared.settings.resolver import SettingsResolver, get_settings_resolver
@@ -46,19 +36,16 @@ class Scrapper:
     def __init__(
         self,
         *,
+        notifier: NotificationDispatcher,
         runtime_config: RuntimeConfig | None = None,
-        notifier: NotificationDispatcher | TelegramNotifier | None = None,
         observers: Sequence[NotificationObserver] | None = None,
         motors: list[Motor] | None = None,
         settings_resolver: SettingsResolver | None = None,
         stream_hub: JobStreamHub | None = None,
     ) -> None:
         self.runtime_config = runtime_config or load_runtime_config()
-        self.notifier: NotificationDispatcher = notifier or TelegramNotifier(
-            logger,
-            observers=observers,
-        )
-        if notifier is not None and observers:
+        self.notifier: NotificationDispatcher = notifier
+        if observers:
             for observer in observers:
                 self.notifier.add_observer(observer)
         self.settings_resolver = settings_resolver or get_settings_resolver()
@@ -67,21 +54,15 @@ class Scrapper:
 
         self.motors: list[Motor] = get_motors() if motors is None else motors
         self._next_run_at: dict[int, float] = {id(motor): 0.0 for motor in self.motors}
-        self._provider_semaphores: dict[str, asyncio.Semaphore] = {}
-        self._provider_limits: dict[str, int] = {}
-        self._provider_active: Counter[str] = Counter()
-        self._provider_waiting: Counter[str] = Counter()
-        self._provider_job_counts: Counter[str] = Counter(
-            motor.provider_key for motor in self.motors
-        )
         self._motors_by_provider: dict[str, list[Motor]] = {}
-        self._provider_cycle_health: dict[str, dict[str, Any]] = {}
+        self._health_tracker = ProviderHealthTracker(len(self.motors))
+        self._limiter = ProviderConcurrencyLimiter(logger=logger, on_change=self._refresh_health)
+        self._health_tracker.set_job_counts(Counter(motor.provider_key for motor in self.motors))
         for motor in self.motors:
             self._motors_by_provider.setdefault(motor.provider_key, []).append(motor)
-            self._configured_provider_limit(motor.provider_key, motor.CONCURRENCY_LIMIT)
-            self._ensure_provider_cycle_health(motor.provider_key)
-        self.health: dict[str, Any] = initial_health(len(self.motors))
-        self._refresh_provider_health()
+            self._limiter.configured_limit(motor.provider_key, motor.CONCURRENCY_LIMIT)
+            self._health_tracker.ensure_cycle(motor.provider_key)
+        self._refresh_health()
         if not self.motors:
             logger.critical(
                 "No motors were loaded. Check config/jobs.yaml and provider factories. "
@@ -100,6 +81,11 @@ class Scrapper:
     def add_observer(self, observer: NotificationObserver) -> None:
         """Register an additional :class:`NotificationObserver` on the dispatcher."""
         self.notifier.add_observer(observer)
+
+    @property
+    def health(self) -> dict[str, Any]:
+        """Live orchestrator/provider health snapshot (see ``GET /health``)."""
+        return self._health_tracker.health
 
     async def run(self) -> None:
         if not self.motors:
@@ -148,14 +134,14 @@ class Scrapper:
                 try:
                     await self._run_due_motors(provider, due_motors)
                 except Exception as exc:
-                    provider_health = self._ensure_provider_cycle_health(provider)
+                    provider_health = self._health_tracker.ensure_cycle(provider)
                     provider_health.update(
                         {
                             "status": "error",
                             "last_error": str(exc),
                         }
                     )
-                    self._refresh_provider_health()
+                    self._refresh_health()
                     logger.error("Error during provider '%s' scraping cycle: %s", provider, exc)
                     logger.info(
                         "Provider '%s' backing off for %.2fs before retrying.",
@@ -173,7 +159,7 @@ class Scrapper:
     async def _run_due_motors(self, provider: str, due_motors: list[Motor]) -> None:
         start_time = time()
         started_at = self._utc_timestamp()
-        provider_health = self._ensure_provider_cycle_health(provider)
+        provider_health = self._health_tracker.ensure_cycle(provider)
         provider_health.update(
             {
                 "status": "running",
@@ -181,9 +167,9 @@ class Scrapper:
                 "last_error": None,
             }
         )
-        self._refresh_provider_health()
+        self._refresh_health()
 
-        await asyncio.gather(*(self._scrape_with_limit(motor) for motor in due_motors))
+        await asyncio.gather(*(self._limiter.run(motor, self._broadcast) for motor in due_motors))
 
         now = time()
         for motor in due_motors:
@@ -194,7 +180,7 @@ class Scrapper:
 
         duration = now - start_time
         finished_at = self._utc_timestamp()
-        provider_health = self._ensure_provider_cycle_health(provider)
+        provider_health = self._health_tracker.ensure_cycle(provider)
         provider_health.update(
             {
                 "status": "ok",
@@ -211,56 +197,13 @@ class Scrapper:
                 "last_cycle_duration_s": round(duration, 2),
             }
         )
-        self._refresh_provider_health()
+        self._refresh_health()
         logger.info(
             "Provider '%s' ran %d due job(s) in %.2fs.", provider, len(due_motors), duration
         )
 
-    async def _scrape_with_limit(self, motor: Motor) -> None:
-        await scrape_with_limit(
-            motor=motor,
-            get_semaphore=self._get_provider_semaphore,
-            provider_active=self._provider_active,
-            provider_waiting=self._provider_waiting,
-            refresh_provider_health=self._refresh_provider_health,
-            broadcast=self._broadcast,
-            logger=logger,
-        )
-
-    def _get_provider_semaphore(self, provider: str, limit: int | None) -> asyncio.Semaphore:
-        return get_provider_semaphore(
-            provider_semaphores=self._provider_semaphores,
-            provider_limits=self._provider_limits,
-            provider=provider,
-            limit=limit,
-            default_provider_concurrency=DEFAULT_PROVIDER_CONCURRENCY,
-            logger=logger,
-            refresh_provider_health=self._refresh_provider_health,
-        )
-
-    def _configured_provider_limit(self, provider: str, limit: int | None) -> int:
-        return configured_provider_limit(
-            provider_limits=self._provider_limits,
-            provider=provider,
-            limit=limit,
-            default_provider_concurrency=DEFAULT_PROVIDER_CONCURRENCY,
-            logger=logger,
-        )
-
-    def _ensure_provider_cycle_health(self, provider: str) -> dict[str, Any]:
-        return ensure_provider_cycle_health(self._provider_cycle_health, provider)
-
-    def _refresh_provider_health(self) -> None:
-        refresh_provider_health(
-            health=self.health,
-            motors=self.motors,
-            provider_limits=self._provider_limits,
-            provider_active=self._provider_active,
-            provider_waiting=self._provider_waiting,
-            provider_job_counts=self._provider_job_counts,
-            provider_cycle_health=self._provider_cycle_health,
-            default_provider_concurrency=DEFAULT_PROVIDER_CONCURRENCY,
-        )
+    def _refresh_health(self) -> None:
+        self._health_tracker.refresh(motors=self.motors, limiter=self._limiter)
 
     async def _broadcast(self, broadcast_type: str, element: dict) -> None:
         # The live website feed shows every scrape result unconditionally;

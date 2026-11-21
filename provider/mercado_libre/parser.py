@@ -15,60 +15,6 @@ from .urls import get_identifier
 ParseResult = PageScrapeResult
 
 
-class MercadoLibreDomPageStrategy:
-    """Page-scrape strategy for server/browser-rendered Mercado Libre DOM listings."""
-
-    def parse_page(
-        self,
-        content: str,
-        url: str,
-        *,
-        job_id: str = "",
-    ) -> PageScrapeResult:
-        """Parse Mercado Libre HTML DOM result cards into a :class:`PageScrapeResult`."""
-        soup = BeautifulSoup(content or "", "html.parser")
-        blocked = blocked_page_reason(soup)
-        if blocked:
-            return PageScrapeResult([], None, blocked_reason=blocked, incomplete=True)
-
-        items, next_url = parse_dom_results(soup, url)
-        if not items:
-            return PageScrapeResult(
-                [],
-                None,
-                incomplete_reason="mercado_libre_results_root_missing",
-                incomplete=True,
-            )
-        return PageScrapeResult(items, next_url)
-
-
-class MercadoLibreNordicPageStrategy:
-    """Page-scrape strategy for Mercado Libre's ``__NORDIC_RENDERING_CTX__`` state."""
-
-    def parse_page(
-        self,
-        content: str,
-        url: str,
-        *,
-        job_id: str = "",
-    ) -> PageScrapeResult:
-        """Parse Mercado Libre embedded Nordic state into a :class:`PageScrapeResult`."""
-        soup = BeautifulSoup(content or "", "html.parser")
-        blocked = blocked_page_reason(soup)
-        if blocked:
-            return PageScrapeResult([], None, blocked_reason=blocked, incomplete=True)
-
-        items, next_url = parse_nordic_state(soup)
-        if not items:
-            return PageScrapeResult(
-                [],
-                None,
-                incomplete_reason="mercado_libre_results_root_missing",
-                incomplete=True,
-            )
-        return PageScrapeResult(items, next_url)
-
-
 class MercadoLibreSearchPageStrategy:
     """Composite strategy parsing Mercado Libre DOM results with Nordic JSON fallback."""
 

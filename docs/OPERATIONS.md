@@ -57,9 +57,7 @@ During startup it returns `503` until the scraper leaves the `starting` state.
 
 ## Data Safety
 
-Runtime JSON files live under `DATA_PATH`. The repository keeps `data/.gitignore`
-so local scrape output is not committed. Treat files in `data/` as operational
-state, not source code.
-
-The tracked historical archive `data/data.zip` should be removed from tracking
-only with explicit data cleanup approval.
+All scraped product data lives in the relational database (MySQL or SQLite;
+see [CONFIGURATION.md](CONFIGURATION.md)) — there is no runtime JSON file
+storage to back up or exclude from version control. Treat the database as
+operational state, not source code.

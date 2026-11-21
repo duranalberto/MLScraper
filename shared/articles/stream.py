@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-import logging
 from typing import Iterable, List, Optional
 
 from .article import Article
 from .status import Status
-
-logger = logging.getLogger(__name__)
 
 
 class Stream:
@@ -42,12 +39,6 @@ class Stream:
         """Allows: ``if stream:``"""
         return len(self._list) > 0
 
-    def __add__(self, other: Iterable[Article]) -> List[Article]:
-        """Allows: ``combined = stream1 + stream2``"""
-        if isinstance(other, Stream):
-            return self._list + other.get_list()
-        return self._list + list(other)
-
     def __sub__(self, other: Iterable[Article]) -> List[Article]:
         """Return items in ``self`` that are not in ``other`` in $O(N + M)$ time."""
         if isinstance(other, Stream):
@@ -78,11 +69,6 @@ class Stream:
                 return target if was_updated else None
         return None
 
-    def extend(self, _list: List[Article]) -> None:
-        """Add multiple articles to the stream."""
-        for article in _list:
-            self.add(article)
-
     def delete(self, article: Article) -> Optional[Article]:
         """Remove and return the matching article if present ($O(1)$ miss check)."""
         if not article:
@@ -108,7 +94,3 @@ class Stream:
     def order_by_time(self) -> None:
         """Sort articles by ``datetime`` attribute in descending order."""
         self._list.sort(key=lambda x: x.datetime, reverse=True)
-
-    def print_(self) -> None:
-        for e in self._list:
-            logger.info("%s - %s", e.title, e.status)

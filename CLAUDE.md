@@ -8,11 +8,12 @@ working in this repository.
 - Preserve the current runtime layout. `app.py`, `shared/`, `scraper/`,
   `provider/`, `utils/`, `config/`, and `tests/` are the core boundaries.
 - Keep the repository root free of Python modules except `app.py`.
-- Do not mutate tracked or local scraper data under `data/` unless the user
-  explicitly asks for a data migration or cleanup.
+- A database (MySQL or SQLite) is mandatory; there is no file-based
+  persistence fallback. Do not reintroduce one.
 - Never commit `config/telegram.yaml` or real Telegram credentials.
 - Use fast repository search such as `rg` or `rg --files`.
-- Prefer the existing provider registry and factory pattern in `scraper/jobs/`.
+- Prefer the existing provider factory-map pattern in `scraper/jobs/`
+  (`factories.py`'s `DEFAULT_FACTORIES`, `registry.py`'s `build_motors`).
 - Keep `provider/` limited to provider implementation subpackages. The package
   root should contain only `__init__.py`.
 - Keep provider parsing, URL building, options/enums, selectors, and
@@ -52,7 +53,8 @@ python -m pip install -r requirements-dev.txt
   and storage paths.
 - Fetching uses either `aiohttp` or Playwright browser mode based on
   `FETCH_STRATEGY`.
-- Persisted product records are JSON lists below `DATA_PATH`.
+- Persisted product records live only in the relational database
+  (`utils/db/`); see `PERSISTENCE_BACKEND` in docs/CONFIGURATION.md.
 
 When adding or changing behavior, update the docs if setup, config, provider
 interfaces, or operational expectations change.

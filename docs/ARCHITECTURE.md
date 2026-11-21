@@ -12,7 +12,7 @@ observer notification system, and an HTTP + WebSocket API for the website
 2. The FastAPI lifespan hook starts `Scrapper.run()` as a background task.
 3. `Scrapper` loads configured motors from `config/jobs.yaml`.
 4. Each store/provider (`az`, `lv`, `ml`, `ph`) hydrates a shared in-memory
-   `ProviderCatalog` Identity Map from MySQL (`utils/db.py`) and attaches
+   `ProviderCatalog` Identity Map from MySQL (`utils/db/`) and attaches
    canonical `Article` references into each `Motor`'s search streams.
 5. Each provider runs one scheduler loop that polls every job, but only
    scrapes the jobs that are actually due. Due-ness and cadence come from
@@ -46,7 +46,12 @@ stores/jobs/articles endpoints are documented in [API.md](API.md).
   subcommand, and the mounted API routers.
 - `scraper/runtime/orchestrator.py`: scraper orchestrator running a per-job
   scheduler tick per provider and managing `NotificationDispatcher` +
-  `JobStreamHub`.
+  `JobStreamHub`; delegates concurrency and health tracking to
+  `ProviderConcurrencyLimiter` and `ProviderHealthTracker`.
+- `scraper/runtime/concurrency.py`: `ProviderConcurrencyLimiter` — owns each
+  provider's semaphore, configured limit, and active/queued job counts.
+- `scraper/runtime/health.py`: `ProviderHealthTracker` — owns per-provider
+  cycle status and the `GET /health` snapshot.
 - `scraper/runtime/notifications.py`: `NotificationDispatcher` (`asyncio.Queue`
   producer-consumer), `NotificationObserver` protocol, and the
   `SettingsResolver`-driven `evaluate_notification_event`.
@@ -64,19 +69,29 @@ stores/jobs/articles endpoints are documented in [API.md](API.md).
 - `shared/scraping/motor.py`: shared motor base coordinating fetchers,
   `PageScrapeStrategy`, `ProviderCatalog`, `ArticleLifecycle`, and
   `ArticleRepository`.
-- `shared/scraping/page_strategy.py`: `PageScrapeStrategy` protocol,
-  `PageScrapeResult`, and `FallbackPageScrapeStrategy`.
+- `shared/scraping/page_strategy.py`: `PageScrapeStrategy` protocol and
+  `PageScrapeResult`.
 - `shared/scraping/fetchers.py`: `aiohttp` and Playwright browser fetch
   strategies with an Open/Closed fetcher registry.
 - `shared/articles/article.py`: `Article` model with automatic price watermarks
   (`initial_price`, `lowest_price`, `highest_price`) and history management.
-- `shared/articles/catalog.py`: per-store `ProviderCatalog` Identity Map,
-  Compare-And-Swap synchronization, and Strict Status Dominance calculation.
+- `shared/articles/catalog.py`: per-store `ProviderCatalog` Identity Map and
+  Compare-And-Swap synchronization; delegates per-article locking to
+  `shared/articles/locks.py`'s `ArticleLockRegistry` and the Strict Status
+  Dominance calculation to `shared/articles/dominance.py`'s
+  `compute_dominant_status`.
 - `shared/articles/lifecycle.py`: `ArticleLifecycle` state machine.
 - `shared/articles/repository.py`: `ArticleRepository` supporting relational
-  catalog persistence and JSON file storage.
-- `utils/db.py`: MySQL / SQLite relational persistence backends
-  (`MySQLPersistenceBackend`, `SQLitePersistenceBackend`); see
+  catalog persistence.
+- `utils/db/`: MySQL / SQLite relational persistence backends, split by
+  responsibility across `schema.py`, `models.py`, `dialect.py`,
+  `relational_backend.py`, `mysql_backend.py`, `sqlite_backend.py`, and
+  `registry.py`. `relational_backend.py`'s `RelationalPersistenceBackend`
+  implements every `PersistenceBackend` method once, parameterized by a
+  small `SqlDialect` (`dialect.py`); `MySQLPersistenceBackend` and
+  `SQLitePersistenceBackend` each add only their connection handling,
+  `ensure_schema` DDL, and `upsert_search` (the one method that can't be
+  shared — see that module's docstring for why). See
   [DATA_MODEL.md](DATA_MODEL.md) for the schema.
 
 ## Provider Boundaries

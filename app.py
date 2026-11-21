@@ -12,6 +12,7 @@ from scraper.api.routers import jobs as jobs_router
 from scraper.api.routers import stores as stores_router
 from scraper.jobs.loader import DEFAULT_CONFIG_PATH
 from scraper.runtime.orchestrator import Scrapper
+from scraper.runtime.telegram_notifications import TelegramNotifier
 from scraper.runtime.url_preview import preview_job_url, supported_preview_providers
 from utils.spa_static import SPAStaticFiles
 
@@ -25,7 +26,7 @@ scrapper: Scrapper | None = None
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global scrapper
-    scrapper = Scrapper()
+    scrapper = Scrapper(notifier=TelegramNotifier(logger))
     scraping_task = asyncio_create_task(scrapper.run())
     logger.info("Scrapper background task started.")
     yield

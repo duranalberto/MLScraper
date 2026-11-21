@@ -23,7 +23,7 @@ from provider.palacio_de_hierro.motor import PalacioDeHierro
 from provider.palacio_de_hierro.options import Page as PalacioPage
 from provider.palacio_de_hierro.urls import build_palacio_url
 
-from .registry import MotorRegistry
+from .registry import MotorFactory
 
 logger = logging.getLogger(__name__)
 
@@ -312,8 +312,9 @@ def _ph_factory(
     )
 
 
-def register_default_factories(registry: MotorRegistry) -> None:
-    registry.factory("ml")(_ml_factory)
-    registry.factory("az")(_az_factory)
-    registry.factory("lv")(_lv_factory)
-    registry.factory("ph")(_ph_factory)
+DEFAULT_FACTORIES: dict[str, MotorFactory] = {
+    "ml": _ml_factory,
+    "az": _az_factory,
+    "lv": _lv_factory,
+    "ph": _ph_factory,
+}

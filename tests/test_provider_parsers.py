@@ -40,7 +40,7 @@ from provider.mercado_libre.urls import (
     get_identifier,
     preview_mercado_libre_url,
 )
-from provider.palacio_de_hierro.motor import PalacioDeHierro
+from provider.palacio_de_hierro import parser as ph_parser
 from provider.palacio_de_hierro.options import Page as PalacioPage
 from provider.palacio_de_hierro.options import resolve_page as resolve_palacio_page
 from provider.palacio_de_hierro.urls import (
@@ -873,15 +873,8 @@ class ProviderParserEdgeTests(unittest.TestCase):
         )
 
     def test_palacio_next_url_advances_start_until_total_is_reached(self) -> None:
-        with empty_article_storage():
-            motor = PalacioDeHierro(
-                "Macbook",
-                "https://www.elpalaciodehierro.com/buscar?q=macbook",
-                storage_path="tests/ph-edge.json",
-            )
-
         self.assertEqual(
-            motor._next_url(
+            ph_parser.next_url(
                 "https://www.elpalaciodehierro.com/buscar?q=macbook&start=52",
                 items_on_page=52,
                 total=120,
@@ -890,7 +883,7 @@ class ProviderParserEdgeTests(unittest.TestCase):
             "https://www.elpalaciodehierro.com/buscar?q=macbook&start=104",
         )
         self.assertIsNone(
-            motor._next_url(
+            ph_parser.next_url(
                 "https://www.elpalaciodehierro.com/buscar?q=macbook&start=104",
                 items_on_page=16,
                 total=120,
@@ -903,9 +896,5 @@ class ProviderParserEdgeTests(unittest.TestCase):
             '<section data-component="search/ConstructorSearch" data-component-options="{bad"></section>',
             "html.parser",
         )
-        with empty_article_storage():
-            motor = PalacioDeHierro(
-                "Macbook", "https://example.test/ph", storage_path="tests/ph-size.json"
-            )
 
-        self.assertEqual(motor._page_size(soup), 52)
+        self.assertEqual(ph_parser.page_size(soup), 52)

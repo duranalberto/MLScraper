@@ -71,8 +71,9 @@ cp config/telegram.yaml.example config/telegram.yaml
 
 `config/telegram.yaml` is ignored by Git and must never be committed.
 
-By default, persisted product JSON is stored under `./data`. Set `DATA_PATH` if
-you need to use a different storage directory.
+A database is mandatory — set `PERSISTENCE_BACKEND` and the `DB_*` variables
+(see [docs/CONFIGURATION.md](docs/CONFIGURATION.md)); there is no file-based
+storage fallback.
 
 ## Configuration Details
 
@@ -179,16 +180,6 @@ Then fill in:
 When the file is missing or blank, the app logs a warning and notifications are
 disabled without crashing the service.
 
-## Data Path
-
-`utils/file_manager.py` reads `DATA_PATH` from the environment. If it is not set,
-the app uses `./data`. Set `DATA_PATH` to point runtime JSON storage at another
-directory. Storage paths must stay relative to `DATA_PATH`.
-
-The historical tracked archive `data/data.zip` is left untouched by normal
-config/helper maintenance. Remove it from tracking only as part of an explicit
-data cleanup.
-
 ## Architecture
 
 MLScraper is a scheduled scraper service wrapped by a small FastAPI app.
@@ -220,11 +211,11 @@ details. It returns `503` while the scraper is still starting.
 - `shared/scraping/fetchers.py`: `aiohttp` and Playwright browser fetch
   strategies.
 - `shared/articles/article.py`: persisted product and history data classes.
-- `scraper/jobs/registry.py`: provider factory registry.
+- `scraper/jobs/registry.py`: `build_motors`, mapping job entries to motors
+  via each provider's factory.
 - `scraper/jobs/factories.py`: job-to-motor construction and storage path naming.
 - `scraper/jobs/loader.py`: YAML job loading, validation, and enum coercion.
 - `scraper/runtime/`: provider concurrency, health, and notification helpers.
-- `utils/file_manager.py`: safe JSON reads and atomic writes below `DATA_PATH`.
 - `utils/headers.py`: request header rendering over shared browser profiles.
 - `utils/telegram.py`: optional Telegram notification integration.
 
@@ -258,11 +249,10 @@ fragments indicate a gate, timeout, or anti-bot page.
 
 ### Persistence
 
-Product records are stored as JSON lists below `DATA_PATH`, defaulting to
-`./data`. Writes use a temporary file and keep a `.bak` copy of the previous
-file when possible.
-
-Factory-generated paths group data by provider, for example:
+Product records live in the relational database (see
+[docs/CONFIGURATION.md](docs/CONFIGURATION.md) and
+[docs/DATA_MODEL.md](docs/DATA_MODEL.md)). Each search still gets a stable,
+provider-grouped `storage_path` identifier, for example:
 ```text
 amazon/macbook__amazon-mx.json
 mercado_libre/pokemon-ds__consolas.json

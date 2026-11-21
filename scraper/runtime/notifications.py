@@ -21,13 +21,13 @@ from contextlib import suppress
 from dataclasses import dataclass
 from enum import Enum
 import logging
-from typing import Any, Awaitable, Callable, Optional, Protocol, Sequence, runtime_checkable
+from typing import Any, Optional, Protocol, Sequence, runtime_checkable
 
 from shared.settings.resolver import SettingsResolver, get_settings_resolver
 from utils.db import (
     NotificationEventRecord,
     PersistenceBackend,
-    get_persistence_backend,
+    get_active_backend,
     run_db_async,
 )
 
@@ -63,26 +63,6 @@ class NotificationObserver(Protocol):
 
     async def notify(self, event: NotificationEvent) -> None:
         """Handle a single evaluated notification event."""
-
-
-class CallableNotificationObserver:
-    """Observer adapter that routes events to ``send_new`` and ``send_price_drop`` callables."""
-
-    def __init__(
-        self,
-        *,
-        send_new: Callable[[dict[str, Any]], Awaitable[None]],
-        send_price_drop: Callable[[dict[str, Any]], Awaitable[None]],
-    ) -> None:
-        self._send_new = send_new
-        self._send_price_drop = send_price_drop
-
-    async def notify(self, event: NotificationEvent) -> None:
-        """Dispatch ``event`` to the matching async callback."""
-        if event.event_type is NotificationEventType.NEW_ELEMENT:
-            await self._send_new(event.element)
-        elif event.event_type is NotificationEventType.PRICE_DROP:
-            await self._send_price_drop(event.element)
 
 
 def evaluate_notification_event(
@@ -331,7 +311,7 @@ class NotificationDispatcher:
         if observer_name.endswith("observer"):
             observer_name = observer_name[: -len("observer")] or observer_name
 
-        backend = self._backend or get_persistence_backend(auto_init=False)
+        backend = self._backend or get_active_backend()
         article_id = int(event.element.get("article_id") or 0)
         search_id_raw = event.element.get("search_id")
         search_id = int(search_id_raw) if search_id_raw and int(search_id_raw) > 0 else None
@@ -388,75 +368,6 @@ class NotificationDispatcher:
                         error_message=str(exc),
                     ),
                 )
-
-
-async def broadcast(
-    *,
-    broadcast_type: str,
-    element: dict,
-    send_new: Callable[[dict], Awaitable[None]],
-    send_price_drop: Callable[[dict], Awaitable[None]],
-    logger: logging.Logger,
-    resolver: SettingsResolver | None = None,
-) -> None:
-    """Route a raw broadcast event to ``send_new`` or ``send_price_drop`` callbacks."""
-    observer = CallableNotificationObserver(
-        send_new=send_new,
-        send_price_drop=send_price_drop,
-    )
-    event = evaluate_notification_event(
-        broadcast_type=broadcast_type,
-        element=element,
-        logger=logger,
-        resolver=resolver,
-    )
-    if event is not None:
-        await observer.notify(event)
-
-
-async def broadcast_new_element(
-    element: dict,
-    *,
-    send_new: Callable[[dict], Awaitable[None]],
-    logger: logging.Logger,
-    resolver: SettingsResolver | None = None,
-) -> None:
-    """Send new-item notifications after the initial scrape baseline exists.
-
-    Args:
-        element: Serialized article payload enriched with motor context. When
-            ``is_initial_scrape`` is true, the item belongs to a newly created
-            job's first successful scrape and is intentionally silenced.
-        send_new: Async callback that dispatches the new-item notification.
-        logger: Logger used for notification routing diagnostics.
-        resolver: Settings resolver to use; defaults to the process-wide singleton.
-    """
-    event = evaluate_notification_event(
-        broadcast_type="new_element",
-        element=element,
-        logger=logger,
-        resolver=resolver,
-    )
-    if event is not None:
-        await send_new(element)
-
-
-async def broadcast_is_updated(
-    element: dict,
-    *,
-    send_price_drop: Callable[[dict], Awaitable[None]],
-    logger: logging.Logger,
-    resolver: SettingsResolver | None = None,
-) -> None:
-    """Evaluate an updated article for a qualifying price drop and notify."""
-    event = evaluate_notification_event(
-        broadcast_type="is_updated",
-        element=element,
-        logger=logger,
-        resolver=resolver,
-    )
-    if event is not None:
-        await send_price_drop(element)
 
 
 def parse_price(value: Any) -> Optional[float]:

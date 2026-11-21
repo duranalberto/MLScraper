@@ -1,8 +1,9 @@
 # Data Model
 
-MLScraper supports a **Hybrid In-Memory + Relational Database (MySQL / MariaDB)**
-persistence architecture (`utils/db.py` and `shared/articles/catalog.py`) as well
-as legacy per-search JSON file storage below `DATA_PATH` (`./data`).
+MLScraper uses a **Hybrid In-Memory + Relational Database (MySQL / MariaDB /
+SQLite)** persistence architecture (`utils/db/` and
+`shared/articles/catalog.py`). A database is mandatory — there is no
+file-based fallback.
 
 ## 1. Two-Tier Hybrid State Model
 
@@ -22,7 +23,7 @@ as legacy per-search JSON file storage below `DATA_PATH` (`./data`).
 
 ## 2. Relational Database Schema (11 Tables)
 
-The relational schema is defined in `utils/db.py` (`MYSQL_SCHEMA_DDL`):
+The relational schema is defined in `utils/db/schema.py` (`MYSQL_SCHEMA_DDL`):
 
 1. **`articles`**: Store-global canonical products keyed by `UNIQUE (provider, identifier)`.
    - Tracks `title`, `price`, `initial_price`, `lowest_price` (`+ lowest_price_at`),

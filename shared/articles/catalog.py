@@ -22,7 +22,6 @@ This two-tier architecture guarantees:
 
 from __future__ import annotations
 
-import asyncio
 from datetime import datetime as datetime_lib
 import threading
 import time
@@ -38,6 +37,8 @@ from utils.db import (
 )
 
 from .article import Article
+from .dominance import compute_dominant_status
+from .locks import ArticleLockRegistry
 from .status import Status
 from .stream import Stream
 
@@ -49,7 +50,7 @@ class ProviderCatalog:
         self,
         provider: str,
         *,
-        backend: PersistenceBackend | None = None,
+        backend: PersistenceBackend,
     ) -> None:
         self.provider = normalize_provider_key(provider)
         self.backend = backend
@@ -57,30 +58,11 @@ class ProviderCatalog:
         self.search_records_by_path: dict[str, SearchRecord] = {}
         self.search_records_by_id: dict[int, SearchRecord] = {}
         self.search_memberships: dict[str, dict[int, SearchArticleState]] = {}
-        self._article_locks: dict[str, threading.RLock] = {}
-        self._async_locks: dict[str, asyncio.Lock] = {}
+        self.locks = ArticleLockRegistry()
         self._catalog_lock = threading.RLock()
         self._hydrated = False
-        self._next_synthetic_search_id = -1
 
-    def _get_thread_lock(self, identifier: str) -> threading.RLock:
-        with self._catalog_lock:
-            lock = self._article_locks.get(identifier)
-            if lock is None:
-                lock = threading.RLock()
-                self._article_locks[identifier] = lock
-            return lock
-
-    def get_async_lock(self, identifier: str) -> asyncio.Lock:
-        """Return the per-article :class:`asyncio.Lock` for ``identifier``."""
-        with self._catalog_lock:
-            lock = self._async_locks.get(identifier)
-            if lock is None:
-                lock = asyncio.Lock()
-                self._async_locks[identifier] = lock
-            return lock
-
-    def bind_backend(self, backend: PersistenceBackend | None) -> None:
+    def bind_backend(self, backend: PersistenceBackend) -> None:
         """Attach or replace the relational :class:`PersistenceBackend`."""
         with self._catalog_lock:
             if self.backend is not backend:
@@ -93,7 +75,7 @@ class ProviderCatalog:
     ) -> None:
         """Bulk-load the store's canonical articles and search memberships from the DB once."""
         with self._catalog_lock:
-            if self._hydrated or self.backend is None:
+            if self._hydrated:
                 return
             snapshot = self.backend.load_store_snapshot(self.provider)
             self._apply_snapshot(snapshot, create_article=create_article)
@@ -185,42 +167,17 @@ class ProviderCatalog:
         filter_config: dict[str, Any] | None = None,
         is_enabled: bool = True,
     ) -> SearchRecord:
-        """Register or update a search in the catalog (and database if bound)."""
+        """Register or update a search in the catalog and database."""
         with self._catalog_lock:
-            if self.backend is not None:
-                record = self.backend.upsert_search(
-                    provider=self.provider,
-                    job_id=job_id,
-                    storage_path=storage_path,
-                    is_enabled=is_enabled,
-                    query_text=query_text,
-                    resolved_url=resolved_url,
-                    filter_config=filter_config,
-                )
-            else:
-                existing = self.search_records_by_path.get(storage_path)
-                if existing is not None:
-                    existing.job_id = job_id
-                    existing.is_enabled = is_enabled
-                    existing.query_text = query_text or existing.query_text
-                    existing.resolved_url = resolved_url or existing.resolved_url
-                    existing.filter_config = filter_config or existing.filter_config
-                    record = existing
-                else:
-                    search_id = self._next_synthetic_search_id
-                    self._next_synthetic_search_id -= 1
-                    record = SearchRecord(
-                        id=search_id,
-                        provider=self.provider,
-                        job_id=job_id,
-                        storage_path=storage_path,
-                        is_enabled=is_enabled,
-                        is_first_run=True,
-                        query_text=query_text,
-                        resolved_url=resolved_url,
-                        filter_config=filter_config,
-                    )
-
+            record = self.backend.upsert_search(
+                provider=self.provider,
+                job_id=job_id,
+                storage_path=storage_path,
+                is_enabled=is_enabled,
+                query_text=query_text,
+                resolved_url=resolved_url,
+                filter_config=filter_config,
+            )
             self.search_records_by_path[storage_path] = record
             self.search_records_by_id[record.id] = record
             return record
@@ -248,7 +205,7 @@ class ProviderCatalog:
                 if canonical is None:
                     continue
                 loaded += 1
-                self._place_in_search_stream(
+                self.place_in_search_stream(
                     canonical,
                     search_status=state.status,
                     active=active,
@@ -293,7 +250,7 @@ class ProviderCatalog:
             Tuple of ``(canonical_article, is_new_to_store, is_updated_in_store)``.
         """
         identifier = incoming.identifier
-        lock = self._get_thread_lock(identifier)
+        lock = self.locks.thread_lock(identifier)
         epoch = (
             fetched_epoch
             if fetched_epoch is not None
@@ -317,54 +274,53 @@ class ProviderCatalog:
                 if not canonical.status_history:
                     canonical.record_status_history(Status.active)
 
-                if self.backend is not None:
-                    db_id, inserted, existing_row = self.backend.insert_or_get_article(
-                        provider=self.provider,
-                        identifier=canonical.identifier,
-                        title=canonical.title,
-                        price=float(canonical.price),
-                        initial_price=float(canonical.initial_price or canonical.price),
-                        lowest_price=float(canonical.lowest_price or canonical.price),
-                        lowest_price_at=canonical.lowest_price_at or str(canonical.datetime),
-                        highest_price=float(canonical.highest_price or canonical.price),
-                        highest_price_at=canonical.highest_price_at or str(canonical.datetime),
-                        url=canonical.url or "",
+                db_id, inserted, existing_row = self.backend.insert_or_get_article(
+                    provider=self.provider,
+                    identifier=canonical.identifier,
+                    title=canonical.title,
+                    price=float(canonical.price),
+                    initial_price=float(canonical.initial_price or canonical.price),
+                    lowest_price=float(canonical.lowest_price or canonical.price),
+                    lowest_price_at=canonical.lowest_price_at or str(canonical.datetime),
+                    highest_price=float(canonical.highest_price or canonical.price),
+                    highest_price_at=canonical.highest_price_at or str(canonical.datetime),
+                    url=canonical.url or "",
+                    status=Status.active.value,
+                    hold_misses=0,
+                    created_at=str(canonical.datetime),
+                    last_updated=canonical.last_updated,
+                    last_fetched_epoch=canonical.last_fetched_epoch,
+                    search_id=search_id if search_id > 0 else None,
+                    search_status=Status.active.value,
+                    search_hold_misses=0,
+                    record_initial_status=True,
+                )
+                canonical.db_id = db_id
+                if not inserted and existing_row is not None:
+                    # Another process inserted first; synchronize canonical from DB row
+                    self._sync_article_from_db_row(canonical, existing_row)
+                    self.articles_by_id[identifier] = canonical
+                    self.set_search_membership(
+                        search_id=search_id,
+                        article=canonical,
                         status=Status.active.value,
                         hold_misses=0,
-                        created_at=str(canonical.datetime),
-                        last_updated=canonical.last_updated,
-                        last_fetched_epoch=canonical.last_fetched_epoch,
-                        search_id=search_id if search_id > 0 else None,
-                        search_status=Status.active.value,
-                        search_hold_misses=0,
-                        record_initial_status=True,
+                        seen_at=now_str,
+                        is_search_enabled=is_search_enabled,
                     )
-                    canonical.db_id = db_id
-                    if not inserted and existing_row is not None:
-                        # Another process inserted first; synchronize canonical from DB row
-                        self._sync_article_from_db_row(canonical, existing_row)
-                        self.articles_by_id[identifier] = canonical
-                        self._set_search_membership(
-                            search_id=search_id,
-                            article=canonical,
-                            status=Status.active.value,
-                            hold_misses=0,
-                            seen_at=now_str,
-                            is_search_enabled=is_search_enabled,
-                        )
-                        self._place_in_search_stream(
-                            canonical,
-                            search_status=Status.active.value,
-                            active=active,
-                            on_hold=on_hold,
-                            finished=finished,
-                            at_beginning=at_beginning,
-                        )
-                        self.recompute_global_status(identifier)
-                        return canonical, False, False
+                    self.place_in_search_stream(
+                        canonical,
+                        search_status=Status.active.value,
+                        active=active,
+                        on_hold=on_hold,
+                        finished=finished,
+                        at_beginning=at_beginning,
+                    )
+                    self.recompute_global_status(identifier)
+                    return canonical, False, False
 
                 self.articles_by_id[identifier] = canonical
-                self._set_search_membership(
+                self.set_search_membership(
                     search_id=search_id,
                     article=canonical,
                     status=Status.active.value,
@@ -372,7 +328,7 @@ class ProviderCatalog:
                     seen_at=str(canonical.datetime),
                     is_search_enabled=is_search_enabled,
                 )
-                self._place_in_search_stream(
+                self.place_in_search_stream(
                     canonical,
                     search_status=Status.active.value,
                     active=active,
@@ -393,7 +349,7 @@ class ProviderCatalog:
             ) or (identifier in finished)
 
             # Update per-search membership to active with 0 hold_misses
-            self._set_search_membership(
+            self.set_search_membership(
                 search_id=search_id,
                 article=canonical,
                 status=Status.active.value,
@@ -401,7 +357,7 @@ class ProviderCatalog:
                 seen_at=now_str,
                 is_search_enabled=is_search_enabled,
             )
-            self._place_in_search_stream(
+            self.place_in_search_stream(
                 canonical,
                 search_status=Status.active.value,
                 active=active,
@@ -423,11 +379,7 @@ class ProviderCatalog:
                 and canonical.last_fetched_epoch > 0.0
                 and fetched_epoch < canonical.last_fetched_epoch
             ):
-                if (
-                    self.backend is not None
-                    and canonical.db_id is not None
-                    and (was_global_finished or was_global_on_hold)
-                ):
+                if canonical.db_id is not None and (was_global_finished or was_global_on_hold):
                     self.backend.update_article_status(
                         article_id=canonical.db_id,
                         status=Status.active.value,
@@ -444,7 +396,7 @@ class ProviderCatalog:
             is_updated = canonical.update({"title": incoming.title, "price": incoming.price})
             if is_updated:
                 latest_history = canonical.history[0].dump() if canonical.history else None
-                if self.backend is not None and canonical.db_id is not None:
+                if canonical.db_id is not None:
                     cas_ok, db_row = self.backend.cas_update_article(
                         article_id=canonical.db_id,
                         new_title=canonical.title,
@@ -467,10 +419,8 @@ class ProviderCatalog:
                         return canonical, False, False
                 return canonical, False, True
 
-            if (
-                self.backend is not None
-                and canonical.db_id is not None
-                and (was_global_finished or was_global_on_hold or status_history_entry is not None)
+            if canonical.db_id is not None and (
+                was_global_finished or was_global_on_hold or status_history_entry is not None
             ):
                 self.backend.update_article_status(
                     article_id=canonical.db_id,
@@ -499,7 +449,7 @@ class ProviderCatalog:
         implements Rule 4 (Strict Status Dominance across searches).
         """
         identifier = article.identifier
-        lock = self._get_thread_lock(identifier)
+        lock = self.locks.thread_lock(identifier)
         now_str = str(datetime_lib.now())
 
         with lock:
@@ -536,7 +486,7 @@ class ProviderCatalog:
                 new_search_status = Status.active.value
                 new_search_misses = 0
 
-            self._set_search_membership(
+            self.set_search_membership(
                 search_id=search_id,
                 article=canonical,
                 status=new_search_status,
@@ -544,7 +494,7 @@ class ProviderCatalog:
                 seen_at=current_state.last_seen_at if current_state else now_str,
                 is_search_enabled=is_search_enabled,
             )
-            self._place_in_search_stream(
+            self.place_in_search_stream(
                 canonical,
                 search_status=new_search_status,
                 active=active,
@@ -561,37 +511,24 @@ class ProviderCatalog:
         identifier: str,
     ) -> tuple[int, str, int, dict[str, Any] | None] | None:
         """Compute store-global status via Strict Dominance: ``active > on_hold > finished``."""
-        with self._get_thread_lock(identifier):
+        with self.locks.thread_lock(identifier):
             canonical = self.articles_by_id.get(identifier)
             if canonical is None:
                 return None
 
             memberships = self.search_memberships.get(identifier, {})
             enabled_states = [s for s in memberships.values() if s.is_search_enabled]
-            if not enabled_states:
-                enabled_states = list(memberships.values())
+            states = enabled_states or list(memberships.values())
 
-            if not enabled_states:
+            if not states:
                 return None
 
             previous_global_status = canonical.status
             previous_global_misses = canonical.hold_misses
             status_entry: dict[str, Any] | None = None
 
-            if any(s.status == Status.active.value for s in enabled_states):
-                canonical.status = Status.active
-                canonical.hold_misses = 0
-            elif any(s.status == Status.on_hold.value for s in enabled_states):
-                on_hold_misses = [
-                    max(1, s.hold_misses)
-                    for s in enabled_states
-                    if s.status == Status.on_hold.value
-                ]
-                canonical.status = Status.on_hold
-                canonical.hold_misses = min(on_hold_misses) if on_hold_misses else 1
-            else:
-                canonical.status = Status.finished
-                canonical.hold_misses = 0
+            canonical.status, canonical.hold_misses = compute_dominant_status(states)
+            if canonical.status == Status.finished:
                 if canonical.record_status_history(Status.finished):
                     status_entry = canonical.status_history[0].dump()
 
@@ -619,7 +556,7 @@ class ProviderCatalog:
         scrape_run: ScrapeRunRecord | None = None,
     ) -> None:
         """Persist all search memberships, global status updates, and run telemetry for ``search_id``."""
-        if self.backend is None or search_id <= 0:
+        if search_id <= 0:
             return
 
         now_str = str(datetime_lib.now())
@@ -648,7 +585,7 @@ class ProviderCatalog:
             scrape_run=scrape_run,
         )
 
-    def _set_search_membership(
+    def set_search_membership(
         self,
         *,
         search_id: int,
@@ -658,6 +595,7 @@ class ProviderCatalog:
         seen_at: str,
         is_search_enabled: bool = True,
     ) -> SearchArticleState:
+        """Create or update ``article``'s per-search membership state for ``search_id``."""
         by_search = self.search_memberships.setdefault(article.identifier, {})
         existing = by_search.get(search_id)
         if existing is None:
@@ -683,7 +621,7 @@ class ProviderCatalog:
         return existing
 
     @staticmethod
-    def _place_in_search_stream(
+    def place_in_search_stream(
         article: Article,
         *,
         search_status: str,
@@ -754,7 +692,7 @@ _CATALOGS_LOCK = threading.RLock()
 def get_provider_catalog(
     provider: str,
     *,
-    backend: PersistenceBackend | None = None,
+    backend: PersistenceBackend,
 ) -> ProviderCatalog:
     """Return the shared :class:`ProviderCatalog` for ``provider``."""
     key = normalize_provider_key(provider)
@@ -763,7 +701,7 @@ def get_provider_catalog(
         if catalog is None:
             catalog = ProviderCatalog(key, backend=backend)
             _CATALOGS[key] = catalog
-        elif backend is not None and catalog.backend is not backend:
+        elif catalog.backend is not backend:
             catalog.bind_backend(backend)
         return catalog
 

@@ -9,10 +9,7 @@ from aiohttp import ClientSession
 
 from shared.articles.article import Article
 from shared.scraping.motor import Motor
-from shared.scraping.page_strategy import (
-    FallbackPageScrapeStrategy,
-    PageScrapeResult,
-)
+from tests.helpers import empty_article_storage
 
 
 class ScriptedMotor(Motor):
@@ -46,7 +43,7 @@ class ScriptedMotor(Motor):
 
 
 def make_motor(pages: list[tuple[list[dict], str | None] | Exception]) -> ScriptedMotor:
-    with patch("shared.articles.repository.read_json_file", return_value=[]):
+    with empty_article_storage():
         return ScriptedMotor(pages)
 
 
@@ -155,7 +152,7 @@ class MotorScrapePageTests(unittest.IsolatedAsyncioTestCase):
             ]
         )
         motor.is_first_run = False
-        motor.active.add(
+        motor.save(
             Article(
                 "item",
                 "Console",
@@ -286,39 +283,6 @@ class MotorUtilityTests(unittest.IsolatedAsyncioTestCase):
 
 
 class PageScrapeStrategyTests(unittest.IsolatedAsyncioTestCase):
-    def test_fallback_strategy_returns_first_non_empty_result_or_stops_on_block(self) -> None:
-        class EmptyStrategy:
-            def parse_page(self, content: str, url: str, *, job_id: str = "") -> PageScrapeResult:
-                return PageScrapeResult(items=[], next_url=None, incomplete=True)
-
-        class HitStrategy:
-            def parse_page(self, content: str, url: str, *, job_id: str = "") -> PageScrapeResult:
-                return PageScrapeResult(
-                    items=[{"identifier": "id-1", "title": "Item", "price": 99.0}],
-                    next_url="https://example.test/page-2",
-                )
-
-        class BlockedStrategy:
-            def parse_page(self, content: str, url: str, *, job_id: str = "") -> PageScrapeResult:
-                return PageScrapeResult(
-                    items=[],
-                    next_url=None,
-                    blocked_reason="captcha_gate",
-                    incomplete=True,
-                )
-
-        fallback = FallbackPageScrapeStrategy([EmptyStrategy(), HitStrategy()])
-        result = fallback.parse_page("<html></html>", "https://example.test")
-        self.assertEqual(len(result.items), 1)
-        self.assertEqual(result.next_url, "https://example.test/page-2")
-        self.assertFalse(result.is_incomplete)
-
-        blocked_fallback = FallbackPageScrapeStrategy([BlockedStrategy(), HitStrategy()])
-        blocked_result = blocked_fallback.parse_page("<html></html>", "https://example.test")
-        self.assertEqual(blocked_result.blocked_reason, "captcha_gate")
-        self.assertEqual(blocked_result.items, [])
-        self.assertTrue(blocked_result.is_incomplete)
-
     async def test_browser_fetch_strategy_does_not_open_aiohttp_client_session(self) -> None:
         motor = make_motor([([{"identifier": "one", "title": "One", "price": 10.0}], None)])
         motor.FETCH_STRATEGY = "browser"

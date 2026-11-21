@@ -2,7 +2,7 @@
 
 System defaults are read once at startup from YAML
 (``shared/config/scheduling.py``, ``shared/config/notifications.py``).
-Store- and job-level overrides live in the database (``utils/db.py``:
+Store- and job-level overrides live in the database (``utils/db/``:
 ``stores``, ``searches.schedule_interval_seconds``,
 ``store_notification_rules``, ``job_notification_rules``) so the API can
 edit and persist them live. See docs/CONFIGURATION.md.
@@ -11,12 +11,15 @@ edit and persist them live. See docs/CONFIGURATION.md.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import logging
 import threading
 from typing import Optional
 
 from shared.config.notifications import NotificationDefaults, load_notification_defaults
 from shared.config.scheduling import SchedulingDefaults, load_scheduling_defaults
 from utils.db import PersistenceBackend, get_persistence_backend
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -56,7 +59,16 @@ class SettingsResolver:
     def _backend(self) -> PersistenceBackend | None:
         if self._backend_override is not None:
             return self._backend_override
-        return get_persistence_backend()
+        try:
+            return get_persistence_backend()
+        except RuntimeError as exc:
+            # Store/job overrides are an optional enhancement on top of the
+            # mandatory system YAML defaults; an unreachable or misconfigured
+            # database just means no override applies, not a hard failure
+            # here — but still worth a log line since it silently masks every
+            # store/job override until the backend is fixed.
+            logger.warning("No persistence backend for settings overrides: %s", exc)
+            return None
 
     # ------------------------------------------------------------------
     # Scheduling
