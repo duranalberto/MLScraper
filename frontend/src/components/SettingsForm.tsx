@@ -22,6 +22,7 @@ import { useId, useMemo, useState } from 'react'
 import { useForm, useWatch, type Resolver } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import clsx from 'clsx'
+import { LiveRegion } from './LiveRegion'
 import type { JobDetailOut, NotificationRuleIn, SettingsIn, StoreDetailOut } from '../api/types'
 import {
   MIN_SCHEDULE_INTERVAL_SECONDS,
@@ -162,21 +163,7 @@ export default function SettingsForm({ scope, initial, onSubmit }: SettingsFormP
       className="flex flex-col gap-6 text-fg"
       aria-label={`${scope === 'store' ? 'Store' : 'Job'} settings`}
     >
-      <div
-        id={thresholdLiveRegionId}
-        role="status"
-        aria-live="polite"
-        className="sr-only"
-        style={{
-          position: 'absolute',
-          width: '1px',
-          height: '1px',
-          overflow: 'hidden',
-          clip: 'rect(0 0 0 0)',
-        }}
-      >
-        {thresholdAnnouncement}
-      </div>
+      <LiveRegion id={thresholdLiveRegionId} message={thresholdAnnouncement} />
 
       <fieldset className="flex flex-col gap-2 rounded-md border border-border bg-surface p-4">
         <legend className="px-1 text-sm font-medium text-fg">Schedule interval</legend>
@@ -205,7 +192,7 @@ export default function SettingsForm({ scope, initial, onSubmit }: SettingsFormP
               valueAsNumber: true,
               onChange: () => {
                 if (!scheduleOverrideEnabled) {
-                  setValue('scheduleOverrideEnabled', true);
+                  setValue('scheduleOverrideEnabled', true)
                 }
               },
             })}

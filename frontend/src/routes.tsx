@@ -5,6 +5,7 @@ import Home from './pages/Home'
 import Store from './pages/Store'
 import Job from './pages/Job'
 import Article from './pages/Article'
+import NotFound from './pages/NotFound'
 
 function storeDisplayName(storeKey: string | undefined): string {
   return KNOWN_STORES.find((store) => store.storeKey === storeKey)?.displayName ?? storeKey ?? ''
@@ -47,6 +48,13 @@ export const routeObjects: RouteObject[] = [
         element: <Article />,
         handle: {
           crumb: () => ['Article'],
+        },
+      },
+      {
+        path: '*',
+        element: <NotFound />,
+        handle: {
+          crumb: () => ['Not found'],
         },
       },
     ],

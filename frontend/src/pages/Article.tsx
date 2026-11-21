@@ -114,7 +114,16 @@ export default function Article() {
     return (
       <EmptyState
         title="Couldn't load this article"
-        description="Something went wrong fetching the article details. Try again later."
+        description="Something went wrong fetching the article details."
+        action={
+          <button
+            type="button"
+            onClick={() => void articleQuery.refetch()}
+            className="rounded border border-border-strong px-3 py-1.5 text-sm text-fg hover:bg-surface-2"
+          >
+            Retry
+          </button>
+        }
       />
     )
   }

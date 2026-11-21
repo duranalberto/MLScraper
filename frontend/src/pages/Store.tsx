@@ -8,6 +8,7 @@ import { LoadingSkeleton } from '../components/LoadingSkeleton'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import SettingsPanel from '../components/SettingsPanel'
 import { StatusIndicator } from '../components/StatusIndicator'
+import { useToast } from '../components/Toast'
 import type { JobOut, SettingsIn } from '../api/types'
 
 /** Query key for a single store's detail, shared by the fetch and the
@@ -24,6 +25,7 @@ export default function Store() {
   const { storeKey } = useParams<{ storeKey: string }>()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const toast = useToast()
   const [settingsOpen, setSettingsOpen] = useState(false)
 
   const storeQuery = useQuery({
@@ -43,6 +45,14 @@ export default function Store() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: storeQueryKey(storeKey) })
       setSettingsOpen(false)
+      toast({ title: 'Store settings saved', variant: 'success' })
+    },
+    onError: () => {
+      toast({
+        title: 'Could not save store settings',
+        description: 'Check your connection and try again.',
+        variant: 'error',
+      })
     },
   })
 
@@ -61,7 +71,16 @@ export default function Store() {
     return (
       <EmptyState
         title="Couldn't load this store"
-        description="Something went wrong fetching the store details. Try again later."
+        description="Something went wrong fetching the store details."
+        action={
+          <button
+            type="button"
+            onClick={() => void storeQuery.refetch()}
+            className="rounded border border-border-strong px-3 py-1.5 text-sm text-fg hover:bg-surface-2"
+          >
+            Retry
+          </button>
+        }
       />
     )
   }

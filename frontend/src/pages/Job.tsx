@@ -14,10 +14,13 @@ import { StatusIndicator } from '../components/StatusIndicator'
 import { LoadingSkeleton } from '../components/LoadingSkeleton'
 import { EmptyState } from '../components/EmptyState'
 import { FeedCard } from '../components/FeedCard'
+import { LiveRegion } from '../components/LiveRegion'
 import SettingsPanel from '../components/SettingsPanel'
+import { useToast } from '../components/Toast'
 import { useJobStream, type JobStreamState } from '../hooks/useJobStream'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import { normalizeWsMessage } from '../lib/normalizeWsMessage'
+import { formatScheduleInterval } from '../lib/formatScheduleInterval'
 
 /**
  * Job detail page (Task D3).
@@ -50,12 +53,6 @@ import { normalizeWsMessage } from '../lib/normalizeWsMessage'
  */
 
 const RESULTS_PAGE_LIMIT = 50
-
-function formatInterval(seconds: number): string {
-  if (seconds % 3600 === 0) return `${seconds / 3600}h`
-  if (seconds % 60 === 0) return `${seconds / 60}m`
-  return `${seconds}s`
-}
 
 // Batches live-arrival announcements into a single aria-live message rather
 // than announcing every WebSocket message individually (Task D4).
@@ -95,6 +92,7 @@ function JobLiveFeed({
 export default function Job() {
   const { storeKey = '', jobId = '' } = useParams<{ storeKey: string; jobId: string }>()
   const queryClient = useQueryClient()
+  const toast = useToast()
   const [settingsOpen, setSettingsOpen] = useState(false)
   const sentinelRef = useRef<HTMLDivElement>(null)
 
@@ -126,6 +124,15 @@ export default function Job() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['job', searchId] })
       void queryClient.invalidateQueries({ queryKey: ['storeJobs', storeKey] })
+      setSettingsOpen(false)
+      toast({ title: 'Job settings saved', variant: 'success' })
+    },
+    onError: () => {
+      toast({
+        title: 'Could not save job settings',
+        description: 'Check your connection and try again.',
+        variant: 'error',
+      })
     },
   })
 
@@ -261,7 +268,7 @@ export default function Job() {
             </div>
             <div className="flex flex-wrap items-center gap-4 text-sm text-muted">
               <StatusIndicator kind="job" status={job.last_status ?? 'unknown'} />
-              <span>Every {formatInterval(job.resolved_schedule_interval_seconds)}</span>
+              <span>Every {formatScheduleInterval(job.resolved_schedule_interval_seconds)}</span>
               <span>{job.article_count} articles</span>
             </div>
           </>
@@ -271,27 +278,19 @@ export default function Job() {
       </header>
 
       <section aria-label="Job results" className="flex flex-col gap-3">
-        <div
-          role="status"
-          aria-live="polite"
-          className="sr-only"
-          style={{
-            position: 'absolute',
-            width: '1px',
-            height: '1px',
-            overflow: 'hidden',
-            clip: 'rect(0 0 0 0)',
-          }}
-        >
-          {announcement}
-        </div>
+        <LiveRegion message={announcement} />
         {searchId != null ? (
           <div className="flex items-center justify-end">
             <JobLiveFeed searchId={searchId} onMessage={handleStreamMessage} />
           </div>
         ) : null}
         {isInitialLoading ? (
-          <LoadingSkeleton variant="row" count={5} />
+          <LoadingSkeleton
+            variant="card"
+            count={8}
+            className="h-64"
+            wrapperClassName="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+          />
         ) : articles.length === 0 ? (
           <EmptyState title="No results yet" description="This job hasn't found any articles yet." />
         ) : (
@@ -300,10 +299,21 @@ export default function Job() {
               {articles.map((article) => (
                 <FeedCard key={article.article_id} article={article} />
               ))}
+              {isFetchingNextPage
+                ? Array.from({ length: 3 }, (_, index) => (
+                    <div
+                      key={`next-page-skeleton-${index}`}
+                      aria-hidden="true"
+                      className="h-64 animate-pulse rounded-lg bg-surface-2 motion-reduce:animate-none"
+                    />
+                  ))
+                : null}
             </div>
             <div ref={sentinelRef} aria-hidden="true" />
             {isFetchingNextPage ? (
-              <LoadingSkeleton variant="card" count={3} className="h-40" />
+              <span role="status" className="sr-only">
+                Loading more results…
+              </span>
             ) : !hasNextPage ? (
               <p className="self-center text-xs text-faint">You've reached the end</p>
             ) : null}

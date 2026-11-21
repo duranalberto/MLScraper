@@ -6,24 +6,7 @@ import { EmptyState } from '../components/EmptyState'
 import { LoadingSkeleton } from '../components/LoadingSkeleton'
 import { StatusIndicator } from '../components/StatusIndicator'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
-
-/**
- * Formats a schedule interval given in seconds into a short, human-readable
- * cadence string, e.g. `300` -> `"every 5 min"`, `3600` -> `"every 1 hr"`,
- * `45` -> `"every 45 sec"`. Falls back to the finest unit that divides the
- * value evenly so the output never shows a fraction.
- */
-function formatInterval(seconds: number): string {
-  if (seconds > 0 && seconds % 3600 === 0) {
-    const hours = seconds / 3600
-    return `every ${hours} hr${hours === 1 ? '' : 's'}`
-  }
-  if (seconds > 0 && seconds % 60 === 0) {
-    const minutes = seconds / 60
-    return `every ${minutes} min`
-  }
-  return `every ${seconds} sec`
-}
+import { formatScheduleInterval } from '../lib/formatScheduleInterval'
 
 /**
  * `StatusIndicator` only speaks the `job` (`ok`/`incomplete`/`blocked`) and
@@ -55,7 +38,7 @@ function StoreCard({ store }: { store: StoreOut }) {
         <div className="flex items-center gap-1.5">
           <dt className="text-faint">Schedule</dt>
           <dd className="text-fg">
-            {formatInterval(store.resolved_schedule_interval_seconds)}
+            every {formatScheduleInterval(store.resolved_schedule_interval_seconds)}
           </dd>
         </div>
       </dl>
@@ -74,6 +57,7 @@ export default function Home() {
     data: stores,
     isPending,
     isError,
+    refetch,
   } = useQuery({
     queryKey: ['stores'],
     queryFn: listStores,
@@ -85,11 +69,25 @@ export default function Home() {
 
       <div className="mt-4">
         {isPending ? (
-          <LoadingSkeleton variant="card" count={4} className="h-28" />
+          <LoadingSkeleton
+            variant="card"
+            count={4}
+            className="h-28"
+            wrapperClassName="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
+          />
         ) : isError ? (
           <EmptyState
             title="Couldn't load stores"
-            description="Something went wrong while fetching the store list. Try reloading the page."
+            description="Something went wrong while fetching the store list."
+            action={
+              <button
+                type="button"
+                onClick={() => void refetch()}
+                className="rounded border border-border-strong px-3 py-1.5 text-sm text-fg hover:bg-surface-2"
+              >
+                Retry
+              </button>
+            }
           />
         ) : stores.length === 0 ? (
           <EmptyState
