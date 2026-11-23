@@ -93,14 +93,14 @@ export default function CommandPalette() {
       open={isOpen}
       onOpenChange={setOpen}
       label="Command palette"
-      className="fixed left-1/2 top-24 z-50 w-full max-w-lg -translate-x-1/2 overflow-hidden rounded-lg border border-border bg-surface shadow-xl"
+      className="fixed left-1/2 top-12 z-50 flex max-h-[calc(100dvh-6rem)] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 flex-col overflow-hidden rounded-lg border border-border bg-surface shadow-xl sm:top-24"
       overlayClassName="fixed inset-0 z-50 bg-black/50"
     >
       <Command.Input
         placeholder="Search stores and jobs..."
         className="w-full border-b border-border bg-transparent px-4 py-3 text-sm text-fg outline-none placeholder:text-muted"
       />
-      <Command.List className="max-h-80 overflow-y-auto p-2">
+      <Command.List className="max-h-[min(20rem,calc(100dvh-10rem))] overflow-y-auto p-2">
         <Command.Empty className="px-2 py-4 text-center text-sm text-muted">
           No results found.
         </Command.Empty>

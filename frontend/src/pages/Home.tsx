@@ -27,10 +27,12 @@ function StoreCard({ store }: { store: StoreOut }) {
       className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4 transition hover:border-border-strong hover:bg-surface-2"
     >
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-base font-medium text-fg">{store.display_name}</h2>
-        <StatusIndicator kind="article" status={storeStatus(store.is_enabled)} />
+        <h2 className="min-w-0 text-base font-medium text-fg">{store.display_name}</h2>
+        <span className="shrink-0">
+          <StatusIndicator kind="article" status={storeStatus(store.is_enabled)} />
+        </span>
       </div>
-      <dl className="flex items-center gap-4 text-sm text-muted">
+      <dl className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">
         <div className="flex items-center gap-1.5">
           <dt className="text-faint">Jobs</dt>
           <dd className="text-fg">{store.job_count}</dd>

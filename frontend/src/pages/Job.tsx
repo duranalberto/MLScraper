@@ -245,7 +245,9 @@ export default function Job() {
         {job ? (
           <>
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h1 className="text-xl font-semibold text-fg">{job.query_text ?? job.job_id}</h1>
+              <h1 className="min-w-0 break-words text-xl font-semibold text-fg">
+                {job.query_text ?? job.job_id}
+              </h1>
               {job ? (
                 <SettingsPanel
                   open={settingsOpen}
@@ -258,7 +260,7 @@ export default function Job() {
                   trigger={
                     <button
                       type="button"
-                      className="rounded border border-border-strong px-3 py-1.5 text-sm text-fg hover:bg-surface-2"
+                      className="shrink-0 rounded border border-border-strong px-3 py-1.5 text-sm text-fg hover:bg-surface-2"
                     >
                       Job settings
                     </button>
@@ -300,7 +302,7 @@ export default function Job() {
                 <FeedCard key={article.article_id} article={article} />
               ))}
               {isFetchingNextPage
-                ? Array.from({ length: 3 }, (_, index) => (
+                ? Array.from({ length: 4 }, (_, index) => (
                     <div
                       key={`next-page-skeleton-${index}`}
                       aria-hidden="true"

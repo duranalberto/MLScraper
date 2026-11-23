@@ -77,7 +77,7 @@ export function PreviewImage({ articleId, alt, aspectClassName = 'aspect-video' 
     <img
       src={imageUrl}
       alt={alt}
-      className={clsx('w-full object-cover', aspectClassName)}
+      className={clsx('w-full rounded-md object-cover', aspectClassName)}
       onError={() => setImgFailed(true)}
     />
   )

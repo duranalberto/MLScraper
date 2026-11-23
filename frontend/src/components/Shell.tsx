@@ -17,6 +17,7 @@ import { ToastProvider } from './Toast'
 export default function Shell() {
   const [drawerOpen, setDrawerOpen] = useState(false)
   const menuButtonRef = useRef<HTMLButtonElement>(null)
+  const closeButtonRef = useRef<HTMLButtonElement>(null)
 
   const closeDrawer = () => {
     setDrawerOpen(false)
@@ -24,9 +25,11 @@ export default function Shell() {
     menuButtonRef.current?.focus()
   }
 
-  // Close the drawer on Escape while it's open.
+  // Move focus into the drawer when it opens and close it on Escape.
   useEffect(() => {
     if (!drawerOpen) return
+
+    closeButtonRef.current?.focus()
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -43,28 +46,34 @@ export default function Shell() {
       <CommandPaletteProvider>
         <div className="min-h-dvh bg-bg">
           {/* Mobile header bar: hidden at desktop widths where the rail is
-              always visible instead. */}
-          <header className="flex items-center justify-between border-b border-border px-4 py-3 md:hidden">
+              always visible instead. Made inert while the drawer is open. */}
+          <header
+            inert={drawerOpen || undefined}
+            className="sticky top-0 z-30 flex items-center justify-between border-b border-border bg-bg px-4 py-3 md:hidden"
+          >
             <Logo />
-            <button
-              ref={menuButtonRef}
-              type="button"
-              aria-expanded={drawerOpen}
-              aria-controls="mobile-nav-drawer"
-              onClick={() => setDrawerOpen(true)}
-              className="rounded-md border border-border p-2 text-fg hover:bg-surface-2"
-            >
-              <span className="sr-only">Open navigation menu</span>
-              {/* Simple hamburger icon */}
-              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-                <path
-                  d="M4 6h16M4 12h16M4 18h16"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                />
-              </svg>
-            </button>
+            <div className="flex items-center gap-2">
+              <CommandPaletteButton />
+              <button
+                ref={menuButtonRef}
+                type="button"
+                aria-expanded={drawerOpen}
+                aria-controls="mobile-nav-drawer"
+                onClick={() => setDrawerOpen(true)}
+                className="rounded-md border border-border p-2 text-fg hover:bg-surface-2"
+              >
+                <span className="sr-only">Open navigation menu</span>
+                {/* Simple hamburger icon */}
+                <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+                  <path
+                    d="M4 6h16M4 12h16M4 18h16"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              </button>
+            </div>
           </header>
 
           <div className="flex">
@@ -86,12 +95,9 @@ export default function Shell() {
               <div className="border-b border-border px-4 py-2 md:hidden">
                 <Breadcrumb />
               </div>
-              <main className="flex-1 px-4 py-6 md:px-6">
+              <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 md:px-6">
                 <Outlet />
               </main>
-              <div className="px-4 pb-4 md:hidden">
-                <CommandPaletteButton />
-              </div>
             </div>
           </div>
 
@@ -109,11 +115,12 @@ export default function Shell() {
                 role="dialog"
                 aria-modal="true"
                 aria-label="Navigation"
-                className="absolute inset-y-0 left-0 w-72 max-w-[85vw] bg-surface p-4 shadow-lg"
+                className="absolute inset-y-0 left-0 w-72 max-w-[85vw] overflow-y-auto bg-surface p-4 shadow-lg"
               >
                 <div className="mb-6 flex items-center justify-between">
                   <Logo />
                   <button
+                    ref={closeButtonRef}
                     type="button"
                     onClick={closeDrawer}
                     className="rounded-md border border-border p-2 text-fg hover:bg-surface-2"
@@ -153,7 +160,7 @@ function CommandPaletteButton() {
       aria-label="Open command palette"
     >
       Search
-      <kbd className="rounded border border-border-strong bg-surface-2 px-1.5 py-0.5 text-xs text-faint">
+      <kbd className="hidden rounded border border-border-strong bg-surface-2 px-1.5 py-0.5 text-xs text-faint sm:inline">
         ⌘K
       </kbd>
     </button>

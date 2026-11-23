@@ -175,7 +175,7 @@ export default function SettingsForm({ scope, initial, onSubmit }: SettingsFormP
             </span>
           )}
         </label>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <input
             id={scheduleFieldId}
             type="number"
@@ -183,7 +183,7 @@ export default function SettingsForm({ scope, initial, onSubmit }: SettingsFormP
             disabled={!scheduleOverrideEnabled}
             aria-describedby={`${scheduleFieldId}-help`}
             className={clsx(
-              'w-40 rounded border px-2 py-1 text-sm',
+              'min-w-0 max-w-40 flex-1 rounded border px-2 py-1 text-sm',
               scheduleOverrideEnabled
                 ? 'border-border-strong bg-bg text-fg'
                 : 'border-border bg-surface-2 text-faint',
@@ -201,7 +201,7 @@ export default function SettingsForm({ scope, initial, onSubmit }: SettingsFormP
             <button
               type="button"
               onClick={handleResetToDefault}
-              className="rounded border border-border-strong px-2 py-1 text-xs text-muted hover:text-fg"
+              className="shrink-0 rounded border border-border-strong px-3 py-1.5 text-xs text-muted hover:text-fg"
             >
               Reset to default
             </button>
@@ -209,7 +209,7 @@ export default function SettingsForm({ scope, initial, onSubmit }: SettingsFormP
             <button
               type="button"
               onClick={handleEnableOverride}
-              className="rounded border border-border-strong px-2 py-1 text-xs text-muted hover:text-fg"
+              className="shrink-0 rounded border border-border-strong px-3 py-1.5 text-xs text-muted hover:text-fg"
             >
               Override
             </button>
@@ -239,7 +239,7 @@ export default function SettingsForm({ scope, initial, onSubmit }: SettingsFormP
             <div key={eventType} className="flex flex-col gap-2 border-t border-border pt-3 first:border-t-0 first:pt-0">
               <input type="hidden" {...register(`notificationRules.${index}.event_type`)} />
               <input type="hidden" {...register(`notificationRules.${index}.channel_kind`)} />
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <label htmlFor={modeFieldId} className="text-sm text-fg">
                   {EVENT_TYPE_LABELS[eventType]}
                 </label>
@@ -286,7 +286,7 @@ export default function SettingsForm({ scope, initial, onSubmit }: SettingsFormP
       <button
         type="submit"
         disabled={isSubmitting}
-        className="self-start rounded bg-accent px-4 py-2 text-sm font-medium text-accent-fg disabled:opacity-60"
+        className="w-full rounded bg-accent px-4 py-2 text-sm font-medium text-accent-fg disabled:opacity-60 sm:w-auto sm:self-start"
       >
         {isSubmitting ? 'Saving…' : 'Save settings'}
       </button>

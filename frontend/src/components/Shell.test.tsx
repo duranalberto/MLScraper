@@ -56,11 +56,15 @@ describe('Shell', () => {
     const drawer = screen.getByRole('dialog', { name: 'Navigation' })
     expect(drawer).toBeInTheDocument()
     expect(drawer).toHaveAttribute('aria-modal', 'true')
+    expect(trigger.closest('header')).toHaveAttribute('inert')
 
     const closeButton = screen.getByRole('button', { name: 'Close navigation menu' })
+    expect(closeButton).toHaveFocus()
     fireEvent.click(closeButton)
 
     expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    expect(trigger.closest('header')).not.toHaveAttribute('inert')
+    expect(trigger).toHaveFocus()
     expect(screen.queryByRole('dialog', { name: 'Navigation' })).not.toBeInTheDocument()
   })
 

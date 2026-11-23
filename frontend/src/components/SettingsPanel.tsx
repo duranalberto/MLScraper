@@ -62,7 +62,7 @@ export default function SettingsPanel({
             </Dialog.Title>
             <Dialog.Close
               aria-label="Close"
-              className="rounded border border-border-strong px-2 py-1 text-sm text-muted hover:text-fg"
+              className="rounded border border-border-strong px-3 py-2 text-sm text-muted hover:text-fg"
             >
               Close
             </Dialog.Close>

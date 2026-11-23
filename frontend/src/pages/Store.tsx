@@ -90,8 +90,8 @@ export default function Store() {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex items-start justify-between gap-4">
-        <div>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0 flex-1">
           <h1 className="text-xl font-semibold text-fg">{store.display_name}</h1>
           <p className="mt-1 text-sm text-muted">
             Resolved schedule:{' '}
@@ -111,7 +111,7 @@ export default function Store() {
           trigger={
             <button
               type="button"
-              className="rounded border border-border-strong px-3 py-1.5 text-sm text-fg hover:bg-surface-2"
+              className="shrink-0 rounded border border-border-strong px-3 py-1.5 text-sm text-fg hover:bg-surface-2"
             >
               Store settings
             </button>
@@ -133,8 +133,8 @@ export default function Store() {
                 onClick={() => navigate(`/stores/${storeKey}/jobs/${job.job_id}`)}
                 className="flex w-full cursor-pointer items-center justify-between gap-4 px-4 py-3 text-left hover:bg-surface-2"
               >
-                <div className="flex flex-col">
-                  <span className="text-sm font-medium text-fg">
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <span className="break-words text-sm font-medium text-fg">
                     {job.query_text ?? job.job_id}
                   </span>
                   <span className="text-xs text-muted">
@@ -142,7 +142,9 @@ export default function Store() {
                     {job.resolved_schedule_interval_seconds}s
                   </span>
                 </div>
-                <StatusIndicator kind="job" status={job.last_status ?? 'unknown'} />
+                <span className="shrink-0">
+                  <StatusIndicator kind="job" status={job.last_status ?? 'unknown'} />
+                </span>
               </button>
             </li>
           ))}

@@ -136,19 +136,21 @@ export default function Article() {
         <PreviewImage articleId={article.article_id} alt={article.title} aspectClassName="aspect-[4/3]" />
       </div>
 
-      <div className="flex items-start justify-between gap-4">
-        <div>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0 flex-1">
           <h1 className="text-xl font-semibold text-fg">{article.title}</h1>
           <a
             href={article.url}
             target="_blank"
             rel="noreferrer"
-            className="text-sm text-muted hover:underline"
+            className="break-all text-sm text-muted hover:underline"
           >
             {article.url}
           </a>
         </div>
-        <StatusIndicator kind="article" status={article.status} />
+        <span className="shrink-0">
+          <StatusIndicator kind="article" status={article.status} />
+        </span>
       </div>
 
       <dl className="grid grid-cols-2 gap-4 rounded-md border border-border p-4 sm:grid-cols-4">
@@ -165,7 +167,7 @@ export default function Article() {
           <dd className="text-sm font-semibold text-fg">
             {formatPrice(article.lowest_price)}
             {article.lowest_price_at ? (
-              <span className="ml-1 text-xs font-normal text-muted">
+              <span className="mt-0.5 block text-xs font-normal text-muted">
                 ({formatDate(article.lowest_price_at)})
               </span>
             ) : null}
@@ -176,7 +178,7 @@ export default function Article() {
           <dd className="text-sm font-semibold text-fg">
             {formatPrice(article.highest_price)}
             {article.highest_price_at ? (
-              <span className="ml-1 text-xs font-normal text-muted">
+              <span className="mt-0.5 block text-xs font-normal text-muted">
                 ({formatDate(article.highest_price_at)})
               </span>
             ) : null}

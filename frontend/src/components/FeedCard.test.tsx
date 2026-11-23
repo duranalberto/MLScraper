@@ -110,7 +110,43 @@ describe('FeedCard', () => {
 
     expect(screen.getByText('$1,000.00')).toBeInTheDocument()
     expect(screen.getByText('$850.00')).toBeInTheDocument()
-    expect(screen.getByText('-15%')).toBeInTheDocument()
+    expect(screen.getByText('-15%')).toHaveClass('text-ok')
+  })
+
+  it('treats a price drop as ok/green even when percent_change is unsigned positive', () => {
+    mockedUsePreviewImage.mockReturnValue({
+      imageUrl: 'https://example.com/preview.jpg',
+      isLoading: false,
+      isError: false,
+    })
+
+    renderCard({ ...ARTICLE, price: 850, previous_price: 1000, percent_change: 15 })
+
+    expect(screen.getByText('-15%')).toHaveClass('text-ok')
+  })
+
+  it('shows danger/red with + prefix when price increases', () => {
+    mockedUsePreviewImage.mockReturnValue({
+      imageUrl: 'https://example.com/preview.jpg',
+      isLoading: false,
+      isError: false,
+    })
+
+    renderCard({ ...ARTICLE, price: 1150, previous_price: 1000, percent_change: 15 })
+
+    expect(screen.getByText('+15%')).toHaveClass('text-danger')
+  })
+
+  it('shows muted/neutral styling when price is unchanged (0%)', () => {
+    mockedUsePreviewImage.mockReturnValue({
+      imageUrl: 'https://example.com/preview.jpg',
+      isLoading: false,
+      isError: false,
+    })
+
+    renderCard({ ...ARTICLE, price: 1000, previous_price: 1000, percent_change: 0 })
+
+    expect(screen.getByText('0%')).toHaveClass('text-muted')
   })
 
   it('does not apply the price decoration when only one of previous_price/percent_change is present', () => {

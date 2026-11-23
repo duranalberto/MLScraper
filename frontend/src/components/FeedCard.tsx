@@ -86,13 +86,22 @@ export function FeedCard({ article }: FeedCardProps) {
 
   const showFallback = isError || !imageUrl || imgFailed
 
-  const hasPriceDrop =
+  const hasPriceChange =
     article.previous_price != null && article.percent_change != null
+  // Derive direction from actual prices so an unsigned positive `percent_change`
+  // from an upstream payload still renders as a drop when price < previous_price.
   // A price *increase* is bad for the shopper (danger/red); a decrease is
-  // good (ok/green). The textual "+"/"-" prefix already carries this
-  // non-color-only per WCAG 1.4.1 -- the color is a reinforcing cue, not the
-  // only signal.
-  const isPriceIncrease = hasPriceDrop && (article.percent_change as number) > 0
+  // good (ok/green); zero change is neutral (muted). The textual "+"/"-" prefix
+  // carries this non-color-only per WCAG 1.4.1.
+  const isPriceIncrease = hasPriceChange && article.price > (article.previous_price as number)
+  const isPriceDecrease = hasPriceChange && article.price < (article.previous_price as number)
+  const absPercentChange = hasPriceChange ? Math.abs(article.percent_change as number) : 0
+  const percentChangeClassName = isPriceIncrease
+    ? 'text-danger'
+    : isPriceDecrease
+      ? 'text-ok'
+      : 'text-muted'
+  const percentChangePrefix = isPriceIncrease ? '+' : isPriceDecrease ? '-' : ''
 
   const articlePath = `/articles/${article.article_id}`
 
@@ -121,20 +130,20 @@ export function FeedCard({ article }: FeedCardProps) {
         )}
       </Link>
 
-      <div className="flex flex-col gap-2 p-4">
+      <div className="flex flex-1 flex-col gap-2 p-4">
         <h3 className="line-clamp-2 text-base font-medium text-fg">
           <Link to={articlePath} className="hover:underline">
             {article.title}
           </Link>
         </h3>
 
-        {hasPriceDrop ? (
+        {hasPriceChange ? (
           <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-base">
             <span className="text-faint line-through">{formatPrice(article.previous_price as number)}</span>
             <span className="font-semibold text-fg">{formatPrice(article.price)}</span>
-            <span className={isPriceIncrease ? 'text-danger' : 'text-ok'}>
-              {isPriceIncrease ? '+' : ''}
-              {article.percent_change}%
+            <span className={percentChangeClassName}>
+              {percentChangePrefix}
+              {absPercentChange}%
             </span>
           </p>
         ) : (
@@ -147,7 +156,7 @@ export function FeedCard({ article }: FeedCardProps) {
           href={article.url}
           target="_blank"
           rel="noreferrer"
-          className="inline-flex items-center gap-1 self-start rounded-md border border-border-strong px-2 py-1 text-xs font-medium text-fg hover:bg-surface-2"
+          className="mt-auto inline-flex items-center gap-1 self-start rounded-md border border-border-strong px-3 py-1.5 text-xs font-medium text-fg hover:bg-surface-2"
         >
           Open product
           <ExternalLinkIcon />
