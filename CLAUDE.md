@@ -27,20 +27,44 @@ working in this repository.
   `config/jobs.yaml`, `config/motors.yaml`, and `config/scrapper.yaml`.
 - Run `python -m unittest discover -v` after behavior changes.
 - For docs-only changes, verify links and command names against the repo.
+- Develop and run all Python, Playwright, and MySQL commands exclusively inside
+  the Dev Container (`.devcontainer/devcontainer.json`). Never create host
+  virtual environments (`.venv/`, `venv/`) or install Python dependencies on
+  the host.
+
+## Dev Container Workflow
+
+When working from the host (outside `/workspaces/MLScraper`):
+
+1. Check if the Dev Container is already running:
+
+   ```bash
+   docker ps --filter "label=devcontainer.local_folder=$(pwd)" --format "{{.ID}}"
+   ```
+
+2. If it is not running, start or create it first:
+
+   ```bash
+   devcontainer up --workspace-folder .
+   ```
+
+   If Docker or the `devcontainer` CLI is unavailable, report the block to the
+   user instead of falling back to host Python or creating a host venv.
+
+3. Run all Python, test, lint, format, type-check, and database commands inside
+   the running container (using `docker exec -w /workspaces/MLScraper <id> ...`
+   or `devcontainer exec --workspace-folder . ...`).
 
 ## Common Commands
+
+Run these inside the Dev Container (runtime and dev dependencies are
+preinstalled by `.devcontainer/Dockerfile`):
 
 ```bash
 python -m unittest discover -v
 pyright
 ruff check .
 black --check .
-```
-
-Install optional developer tools first:
-
-```bash
-python -m pip install -r requirements-dev.txt
 ```
 
 ## Implementation Notes
