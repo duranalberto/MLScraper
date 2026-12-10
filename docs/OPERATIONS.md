@@ -17,13 +17,29 @@ python -m pip install -r requirements.txt
 Install Playwright Chromium for browser fetch mode:
 
 ```bash
-python -m playwright install --with-deps chromium
+python -m playwright install --only-shell --with-deps chromium
 ```
 
-Start the app:
+Start the app (defaults to `0.0.0.0:8000`; override with `HOST` / `PORT`):
 
 ```bash
 python app.py
+```
+
+## Web UI
+
+When `frontend/dist/` is present, FastAPI serves the React SPA directly at:
+
+```text
+http://localhost:8000
+```
+
+To rebuild the frontend bundle after UI changes (or run the Vite dev server on
+`http://localhost:5173`):
+
+```bash
+cd frontend
+npm run build
 ```
 
 ## Health Checks
@@ -31,7 +47,7 @@ python app.py
 Check service health:
 
 ```bash
-curl http://localhost/health
+curl http://localhost:8000/health
 ```
 
 The endpoint returns:

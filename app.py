@@ -1,4 +1,5 @@
 import logging
+import os
 from argparse import ArgumentParser
 from asyncio import create_task as asyncio_create_task
 from contextlib import asynccontextmanager
@@ -19,8 +20,42 @@ from utils.spa_static import SPAStaticFiles
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+DEFAULT_HOST = "0.0.0.0"
+DEFAULT_PORT = 8000
 
 scrapper: Scrapper | None = None
+_FRONTEND_DIST = Path(__file__).parent / "frontend" / "dist"
+
+
+def get_server_host() -> str:
+    """Return the bind host configured via ``HOST`` (defaults to ``0.0.0.0``)."""
+    return os.getenv("HOST", DEFAULT_HOST).strip() or DEFAULT_HOST
+
+
+def get_server_port() -> int:
+    """Return the listen port configured via ``PORT`` (defaults to ``8000``).
+
+    Raises:
+        ValueError: If ``PORT`` is set to a non-integer or outside ``1..65535``.
+    """
+    raw_port = os.getenv("PORT")
+    if raw_port is None or not raw_port.strip():
+        return DEFAULT_PORT
+    try:
+        port = int(raw_port.strip())
+    except ValueError as exc:
+        raise ValueError(f"Invalid PORT value {raw_port!r}: must be an integer.") from exc
+    if not 1 <= port <= 65535:
+        raise ValueError(f"Invalid PORT value {port}: must be between 1 and 65535.")
+    return port
+
+
+def format_public_url(host: str, port: int) -> str:
+    """Build a clickable local URL from a bind ``host`` and ``port``."""
+    display_host = "localhost" if host in {"0.0.0.0", "::", ""} else host
+    if port == 80:
+        return f"http://{display_host}"
+    return f"http://{display_host}:{port}"
 
 
 @asynccontextmanager
@@ -29,6 +64,16 @@ async def lifespan(app: FastAPI):
     scrapper = Scrapper(notifier=TelegramNotifier(logger))
     scraping_task = asyncio_create_task(scrapper.run())
     logger.info("Scrapper background task started.")
+    base_url = format_public_url(get_server_host(), get_server_port())
+    if _FRONTEND_DIST.is_dir():
+        logger.info("MLScraper web UI available at %s (health: %s/health)", base_url, base_url)
+    else:
+        logger.info(
+            "MLScraper API available at %s (health: %s/health; SPA not built at %s)",
+            base_url,
+            base_url,
+            _FRONTEND_DIST,
+        )
     yield
     scraping_task.cancel()
     logger.info("Lifespan shutdown: Scrapper task cancelled.")
@@ -55,7 +100,6 @@ async def health():
 # Serve the built frontend SPA (see https://fastapi.tiangolo.com/tutorial/frontend/).
 # Mounted last so explicit routes above (``/health``, the ``/api/...`` routers)
 # are matched first; Starlette checks routes/mounts in registration order.
-_FRONTEND_DIST = Path(__file__).parent / "frontend" / "dist"
 if _FRONTEND_DIST.is_dir():
     app.mount("/", SPAStaticFiles(directory=_FRONTEND_DIST, html=True), name="spa")
 else:
@@ -96,4 +140,4 @@ if __name__ == "__main__":
             )
         )
     else:
-        uvicorn_run(app, host="0.0.0.0", port=80)
+        uvicorn_run(app, host=get_server_host(), port=get_server_port())

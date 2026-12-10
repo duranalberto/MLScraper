@@ -30,6 +30,7 @@ RUN git clone --depth=1 https://github.com/ohmyzsh/ohmyzsh.git /root/.oh-my-zsh 
     && git clone --depth=1 https://github.com/romkatv/powerlevel10k.git /root/.oh-my-zsh/custom/themes/powerlevel10k \
     && git clone --depth=1 https://github.com/zsh-users/zsh-autosuggestions /root/.oh-my-zsh/custom/plugins/zsh-autosuggestions \
     && git clone --depth=1 https://github.com/zsh-users/zsh-syntax-highlighting.git /root/.oh-my-zsh/custom/plugins/zsh-syntax-highlighting \
+    && find /root/.oh-my-zsh -name .git -type d -prune -exec rm -rf {} + \
     && { \
     echo 'export ZSH="$HOME/.oh-my-zsh"'; \
     echo 'ZSH_THEME="powerlevel10k/powerlevel10k"'; \
@@ -51,6 +52,7 @@ RUN chmod +x /usr/local/bin/ensure-mysql.sh
 
 COPY requirements.txt requirements-dev.txt ./
 
-RUN python -m pip install --upgrade pip \
-    && python -m pip install -r requirements.txt -r requirements-dev.txt \
-    && python -m playwright install --with-deps chromium
+RUN python -m pip install --no-cache-dir --upgrade pip \
+    && python -m pip install --no-cache-dir -r requirements.txt -r requirements-dev.txt \
+    && python -m playwright install --only-shell --with-deps chromium \
+    && rm -rf /var/lib/apt/lists/*

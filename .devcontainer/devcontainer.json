@@ -4,6 +4,12 @@
     "dockerfile": "Dockerfile",
     "context": ".."
   },
+  "runArgs": [
+    "--log-opt",
+    "max-size=10m",
+    "--log-opt",
+    "max-file=3"
+  ],
   "remoteEnv": {
     "EDITOR": "code --wait",
     "VISUAL": "code --wait",
@@ -17,12 +23,12 @@
     "source=mlscraper-mysql-data,target=/var/lib/mysql,type=volume"
   ],
   "forwardPorts": [
-    80,
+    8000,
     3306
   ],
   "portsAttributes": {
-    "80": {
-      "label": "MLScraper FastAPI",
+    "8000": {
+      "label": "MLScraper Web UI & API",
       "onAutoForward": "notify"
     },
     "3306": {

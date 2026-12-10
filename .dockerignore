@@ -22,6 +22,12 @@ config/telegram.yaml
 
 .vscode/
 .idea/
+.DS_Store
+
+frontend/node_modules/
+frontend/dist/
+frontend/playwright-report/
+frontend/test-results/
 
 data/*
 !data/.gitignore

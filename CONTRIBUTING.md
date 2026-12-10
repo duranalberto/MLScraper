@@ -13,7 +13,7 @@ Powerlevel10k, `zsh-autosuggestions`, and `zsh-syntax-highlighting`.
 ```bash
 python -m pip install -r requirements.txt
 python -m pip install -r requirements-dev.txt
-python -m playwright install --with-deps chromium
+python -m playwright install --only-shell --with-deps chromium
 ```
 
 ## Tests and Checks

@@ -7,12 +7,14 @@ of 404ing, and that the SPA mount doesn't swallow ``/health`` or ``/api/...``.
 
 from __future__ import annotations
 
+import os
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from app import app
+from app import DEFAULT_PORT, app, format_public_url, get_server_host, get_server_port
 from shared.settings.resolver import set_settings_resolver
 from utils.db import SQLitePersistenceBackend, set_persistence_backend
 
@@ -64,6 +66,31 @@ class SpaStaticTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         keys = {row["store_key"] for row in response.json()}
         self.assertEqual(keys, {"az", "ml", "lv", "ph"})
+
+
+class ServerConfigTests(unittest.TestCase):
+    def test_default_port_is_unprivileged_8000(self) -> None:
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("PORT", None)
+            self.assertEqual(get_server_port(), DEFAULT_PORT)
+            self.assertEqual(get_server_port(), 8000)
+
+    def test_port_env_override_and_validation(self) -> None:
+        with patch.dict(os.environ, {"PORT": "9090"}):
+            self.assertEqual(get_server_port(), 9090)
+        with patch.dict(os.environ, {"PORT": "not-a-port"}):
+            with self.assertRaises(ValueError):
+                get_server_port()
+        with patch.dict(os.environ, {"PORT": "70000"}):
+            with self.assertRaises(ValueError):
+                get_server_port()
+
+    def test_host_and_public_url_formatting(self) -> None:
+        with patch.dict(os.environ, {"HOST": "0.0.0.0"}):
+            self.assertEqual(get_server_host(), "0.0.0.0")
+        self.assertEqual(format_public_url("0.0.0.0", 8000), "http://localhost:8000")
+        self.assertEqual(format_public_url("0.0.0.0", 80), "http://localhost")
+        self.assertEqual(format_public_url("127.0.0.1", 8080), "http://127.0.0.1:8080")
 
 
 if __name__ == "__main__":

@@ -22,15 +22,19 @@ Run locally:
 
 ```bash
 python3 -m pip install -r requirements.txt
-python3 -m playwright install --with-deps chromium
+python3 -m playwright install --only-shell --with-deps chromium
 source venv/bin/activate && python3 app.py
 ```
 
-The service listens on port `80` and exposes:
+The service listens on port `8000` by default (configurable via `HOST` and `PORT`)
+and serves:
 
-```text
-GET /health
-```
+- **Web UI (React SPA):** `http://localhost:8000` (served directly by FastAPI from
+  `frontend/dist/`; run `cd frontend && npm run build` to rebuild the bundle, or
+  `npm run dev` for a standalone Vite dev server at `http://localhost:5173`)
+- **Health endpoint:** `GET http://localhost:8000/health`
+- **API & live feed:** `/api/stores`, `/api/jobs`, `/api/articles` (see
+  [docs/API.md](docs/API.md))
 
 Generate one configured job URL on demand (without running scraper loops):
 
