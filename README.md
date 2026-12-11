@@ -304,9 +304,7 @@ those details are not obvious from the signature.
 
 This repository includes root guidance files for coding agents:
 
-- `AGENTS.md` for Codex
-- `CLAUDE.md` for Claude
+- `AGENTS.md` — canonical operating guide (rules, Dev Container workflow, task-to-doc routing)
+- `CLAUDE.md` — single-line pointer (`@AGENTS.md`) for Claude Code compatibility
 
-Both files tell agents how to work safely in this project: avoid changing
-runtime data, keep provider-specific logic isolated, keep shared contracts in
-`shared/`, and run the relevant checks after behavior changes.
+See [docs/README.md](docs/README.md) for the living documentation index.

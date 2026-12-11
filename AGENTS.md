@@ -1,90 +1,70 @@
-# Codex Guidance for MLScraper
+# MLScraper — Agent Operating Guide
 
-This file is the operating guide for Codex and other agentic coding tools
-working in this repository.
+Scheduled multi-store e-commerce scraper wrapped by a FastAPI HTTP/WebSocket API and React SPA, backed by a hybrid in-memory + relational database layer.
 
-## Project Rules
+## Core Boundaries
 
-- Preserve the current runtime layout. `app.py`, `shared/`, `scraper/`,
-  `provider/`, `utils/`, `config/`, and `tests/` are the core boundaries.
-- Keep the repository root free of Python modules except `app.py`.
-- Do not mutate tracked or local scraper data under `data/` unless the user
-  explicitly asks for a data migration or cleanup.
-- Never commit `config/telegram.yaml` or real Telegram credentials.
-- Use `rg` or `rg --files` for repository search.
-- Prefer the existing provider registry and factory pattern in `scraper/jobs/`.
-- Keep `provider/` limited to provider implementation subpackages. The package
-  root should contain only `__init__.py`.
-- Keep provider parsing, URL building, options/enums, selectors, and
-  provider-local helpers inside the provider subpackage.
-- Avoid new generic provider `utils.py` modules; prefer names such as
-  `parser.py`, `urls.py`, `options.py`, or `selectors.py`.
-- Put stable contracts used by both providers and scraper orchestration in
-  `shared/`. `shared/` must not import from `provider/` or `scraper/`.
-- Keep `scraper/` for scraper-owned job assembly and runtime orchestration.
-- Keep config names aligned with the current YAML files:
-  `config/jobs.yaml`, `config/motors.yaml`, and `config/scrapper.yaml`.
-- Follow the Google-style docstring standard in
-  `CONTRIBUTING.md#documentation-and-docstrings`. Public modules, classes,
-  methods, provider contracts, parsers, fetchers, factories, persistence,
-  notifications, and orchestration code should document parameters, return
-  values, intentional exceptions, side effects, and scraper-specific assumptions
-  when those details are not obvious from the signature.
-- Do not add docstring lint enforcement until the existing public API has been
-  documented.
-- Run `python -m unittest discover -v` after behavior changes.
-- For docs-only changes, still verify links and command names against the repo.
-- Develop and run all Python, Playwright, and MySQL commands exclusively inside
-  the Dev Container (`.devcontainer/devcontainer.json`). Never create host
-  virtual environments (`.venv/`, `venv/`) or install Python dependencies on
-  the host.
+- `app.py`: FastAPI entrypoint and background scraper startup (only Python module at repo root).
+- `shared/`: Stable contracts (articles, stream, fetchers, `Motor`, settings, store keys). Must **never** import from `provider/` or `scraper/`.
+- `scraper/`: Job assembly (`jobs/`), runtime orchestration (`runtime/`), and HTTP/WebSocket API (`api/`).
+- `provider/`: Store-specific subpackages (`amazon`, `liverpool`, `mercado_libre`, `palacio_de_hierro`); package root contains only `__init__.py`.
+- `utils/`: Relational DB backends (`utils/db/`), Telegram client, header profiles, OG image/SPA helpers.
+- `config/`, `tests/`, `frontend/`: YAML runtime configs, offline `unittest` suite, and React/Vite SPA.
+
+## Non-Negotiable Rules
+
+- **Mandatory Database:** Relational persistence (MySQL/MariaDB or SQLite via `utils/db/`) is required. Never reintroduce a JSON/file persistence fallback, and do not mutate operational DB state unless explicitly requested.
+- **Secrets:** Never commit `config/telegram.yaml`, `.env`, or real credentials.
+- **Provider Isolation:** Keep parsing, URL building, options/enums, selectors, and helpers inside each provider subpackage. Avoid generic `utils.py` modules; prefer `parser.py`, `urls.py`, `options.py`, or `selectors.py`.
+- **Job Registry & Configs:** Register providers through `scraper/jobs/factories.py` (`DEFAULT_FACTORIES`) and `scraper/jobs/registry.py` (`build_motors`). Keep config filenames aligned (`config/jobs.yaml`, `config/motors.yaml`, `config/scrapper.yaml`, `config/notifications.yaml`, `config/scheduling.yaml`).
+- **Docstrings:** Follow Google-style docstrings (`CONTRIBUTING.md#documentation-and-docstrings`) on public modules, classes, methods, parsers, fetchers, factories, persistence, notifications, and orchestration. Do not add docstring lint enforcement until the existing public API is documented.
+- **Verification & Docs:** Run `python -m unittest discover -v` after behavior changes. For docs-only changes, verify links and command names. Update docs whenever setup, config, provider interfaces, or operational expectations change.
+- **Dev Container Boundary:** Run all Python, Playwright, and MySQL/MariaDB commands exclusively inside the Dev Container (`compose.yaml` + `.devcontainer/devcontainer.json`). Never create host `.venv/`/`venv/` or install Python dependencies on the host.
 
 ## Dev Container Workflow
 
-When working from the host (outside `/workspaces/MLScraper`):
+The Tier 3 Dev Container runs two Compose services defined in `compose.yaml`:
+- `workspace`: slim Python 3.14 + Playwright Chromium container running as non-root user `dev` (`/workspaces/MLScraper`), port `127.0.0.1:8000`.
+- `db`: MariaDB 11 sidecar (`DB_HOST=db`, `DB_PORT=3306`, `mlscraper`/`mlscraper`/`mlscraper`) with durable volume `mysql_data`, port `127.0.0.1:3306`.
 
-1. Check if the Dev Container is already running:
-
-   ```bash
-   docker ps --filter "label=devcontainer.local_folder=$(pwd)" --format "{{.ID}}"
-   ```
-
-2. If it is not running, start or create it first:
-
-   ```bash
-   devcontainer up --workspace-folder .
-   ```
-
-   If Docker or the `devcontainer` CLI is unavailable, report the block to the
-   user instead of falling back to host Python or creating a host venv.
-
-3. Run all Python, test, lint, format, type-check, and database commands inside
-   the running container (using `docker exec -w /workspaces/MLScraper <id> ...`
-   or `devcontainer exec --workspace-folder . ...`).
-
-## Common Commands
-
-Run these inside the Dev Container (runtime and dev dependencies are
-preinstalled by `.devcontainer/Dockerfile`):
+From the host (outside `/workspaces/MLScraper`):
 
 ```bash
-python -m unittest discover -v
-pyright
-ruff check .
-black --check .
+# Start workspace + db sidecar (or use: devcontainer up --workspace-folder .)
+docker compose up -d
+
+# Run test, type-check, lint, and format checks inside the workspace container
+docker compose exec -T workspace python -m unittest discover -v
+docker compose exec -T workspace pyright
+docker compose exec -T workspace ruff check .
+docker compose exec -T workspace black --check .
+
+# Stop stack when finished
+docker compose down
 ```
+
+If Docker is unavailable, report the block to the user instead of falling back to host Python or creating a host venv.
+
+## Task → Doc Routing
+
+Read `docs/README.md` first for the full index, then open only the relevant doc:
+
+| Task | Read |
+| :--- | :--- |
+| Runtime flow, orchestrator, API/WS boundaries | `docs/ARCHITECTURE.md`, `docs/API.md` |
+| Schema, lifecycle transitions, SQLite/MySQL parity | `docs/DATA_MODEL.md` |
+| YAML configs, `PERSISTENCE_BACKEND`, env vars | `docs/CONFIGURATION.md` |
+| Adding or modifying a store provider | `docs/ADDING_PROVIDER.md` + provider guide in `docs/README.md` |
+| Running tests, fixtures, linters | `docs/TESTING.md` |
+| Dev Container, Web UI build, `/health`, failure modes | `docs/OPERATIONS.md` |
+
+## Context Discipline
+
+- Search selectively with `rg` / `rg --files` (or `fd`).
+- **Never read whole:** `frontend/package-lock.json`, `frontend/node_modules/`, `frontend/dist/`, `data/`, `.ruff_cache/`, or binary/media assets.
 
 ## Implementation Notes
 
-- `Scrapper` in `scraper/runtime/orchestrator.py` runs one loop per provider
-  and limits concurrency per provider.
-- `Motor` in `shared/scraping/` owns shared scrape, fetch, persistence, and
-  reconciliation flow.
-- Provider factories in `scraper/jobs/` convert job entries into concrete motors
-  and storage paths.
-- Fetching uses either `aiohttp` or Playwright browser mode based on
-  `FETCH_STRATEGY`.
-- Persisted product records are JSON lists below `DATA_PATH`.
-
-When adding or changing behavior, update the docs if setup, config, provider
-interfaces, or operational expectations change.
+- `Scrapper` (`scraper/runtime/orchestrator.py`) runs one loop per provider with per-provider concurrency limits.
+- `Motor` (`shared/scraping/motor.py`) owns shared scrape, fetch (`aiohttp` or Playwright via `FETCH_STRATEGY`), persistence, and reconciliation flow.
+- Persisted product records live solely in the relational database (`utils/db/`); see `PERSISTENCE_BACKEND` in `docs/CONFIGURATION.md`.

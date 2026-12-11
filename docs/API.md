@@ -11,7 +11,7 @@ Every endpoint below `/health` requires a database persistence backend
 and returns `503` when none is configured — the system -> store -> job
 override hierarchy, and the job/article relational data these endpoints
 serve, only exist in the database. There is currently no authentication on
-any endpoint (see CLAUDE.md / project notes for the current trust model).
+any endpoint (see `AGENTS.md` / project notes for the current trust model).
 
 ## Stores
 
