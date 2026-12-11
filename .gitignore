@@ -17,13 +17,23 @@ htmlcov/
 .env.*
 !.env.example
 
-.vscode/
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
 .idea/
 
 utils/secret.py
 config/telegram.yaml
 
 .DS_Store
+
+# Local agent & AI scratch state
+.claude/settings.local.json
+.claude/worktrees/
+CLAUDE.local.md
+AGENTS.override.md
+opencode.local.json
+.agents/context/
 
 frontend/node_modules/
 frontend/dist/
