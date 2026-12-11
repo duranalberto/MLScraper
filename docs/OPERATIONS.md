@@ -3,8 +3,18 @@
 ## Dev Container
 
 For VS Code dev container development, rebuild and reopen the repository in the
-container. The dev container image installs runtime dependencies, developer
-tools, Playwright Chromium, and the configured shell environment.
+container. The container stack is defined in `compose.yaml` and
+`.devcontainer/devcontainer.json`:
+
+- `workspace`: Python 3.14 slim image running as non-root user `dev` with
+  runtime/dev dependencies, search CLIs (`rg`, `fd`, `jq`), and Playwright
+  Chromium (`127.0.0.1:8000`).
+- `db`: MariaDB 11 sidecar (`DB_HOST=db`, `DB_PORT=3306`) with durable named
+  volume `mysql_data` (`127.0.0.1:3306`).
+
+Personal Zsh themes and plugins are not baked into the Dockerfile; inject them
+via VS Code User Dotfiles while persistent shell history is preserved in
+`/commandhistory`.
 
 ## Local Run
 

@@ -1,0 +1,64 @@
+# Tier 3 Dev Container stack for MLScraper.
+# - All host port bindings are restricted to 127.0.0.1
+# - MariaDB runs as an isolated sidecar with a durable named volume
+# - Explicit mem_limit caps protect host RAM alongside local models
+
+name: mlscraper
+
+services:
+  db:
+    image: mariadb:11
+    environment:
+      MARIADB_DATABASE: mlscraper
+      MARIADB_USER: mlscraper
+      MARIADB_PASSWORD: mlscraper
+      MARIADB_ROOT_PASSWORD: mlscraper
+    command:
+      - "--character-set-server=utf8mb4"
+      - "--collation-server=utf8mb4_unicode_ci"
+    ports:
+      - "127.0.0.1:3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test:
+        - "CMD-SHELL"
+        - 'mariadb-admin ping -h 127.0.0.1 -u"$$MARIADB_USER" -p"$$MARIADB_PASSWORD" --silent'
+      interval: 5s
+      timeout: 3s
+      retries: 15
+      start_period: 10s
+    mem_limit: 512m
+    networks:
+      - app
+
+  workspace:
+    build:
+      context: .
+      dockerfile: .devcontainer/Dockerfile
+    init: true
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_HOST: db
+      DB_PORT: "3306"
+      DB_USER: mlscraper
+      DB_PASSWORD: mlscraper
+      DB_NAME: mlscraper
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - .:/workspaces/MLScraper
+      - shell_history:/commandhistory
+    mem_limit: 2g
+    command: ["sleep", "infinity"]
+    networks:
+      - app
+
+volumes:
+  mysql_data:
+  shell_history:
+
+networks:
+  app:
