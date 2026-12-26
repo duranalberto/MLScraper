@@ -34,6 +34,7 @@ from typing import Any, Sequence
 from .dialect import SqlDialect
 from .models import (
     MAX_DB_HISTORY,
+    BlockCooldownRecord,
     NotificationEventRecord,
     NotificationRuleRecord,
     ScrapeRunRecord,
@@ -819,6 +820,104 @@ class RelationalPersistenceBackend(ABC):
                 {tail}
                 """,
                 (provider_key, cache_key, resolved_segment, resolved_url, ts),
+            )
+
+    # ------------------------------------------------------------------
+    # Block cooldowns
+    # ------------------------------------------------------------------
+
+    def _select_block_cooldown(
+        self, cursor: Any, provider_key: str, search_id: int
+    ) -> BlockCooldownRecord | None:
+        p = self._dialect.placeholder
+        cursor.execute(
+            f"""
+            SELECT provider, search_id, reason, consecutive_blocks, blocked_until_epoch
+            FROM block_cooldowns
+            WHERE provider = {p} AND search_id = {p}
+            """,
+            (provider_key, search_id),
+        )
+        row = cursor.fetchone()
+        if not row:
+            return None
+        d_row = _to_dict(row)
+        return BlockCooldownRecord(
+            provider=str(d_row["provider"]),
+            search_id=int(d_row["search_id"]),
+            reason=str(d_row["reason"]),
+            consecutive_blocks=int(d_row["consecutive_blocks"]),
+            blocked_until_epoch=float(d_row["blocked_until_epoch"]),
+        )
+
+    def get_block_cooldown(self, provider: str, search_id: int) -> BlockCooldownRecord | None:
+        self.ensure_schema()
+        with self._transaction() as cursor:
+            return self._select_block_cooldown(cursor, normalize_provider_key(provider), search_id)
+
+    def record_block(
+        self,
+        *,
+        provider: str,
+        search_id: int,
+        reason: str,
+        base_seconds: float,
+        max_seconds: float,
+        now: float,
+    ) -> BlockCooldownRecord:
+        self.ensure_schema()
+        p = self._dialect.placeholder
+        provider_key = normalize_provider_key(provider)
+        timestamp = str(datetime_lib.now())
+        tail = self._dialect.upsert_tail(["provider", "search_id"], ["updated_at"])
+        with self._transaction() as cursor:
+            # The placeholder upsert locks the row on MySQL before it is read,
+            # avoiding a SELECT ... FOR UPDATE gap-lock deadlock on a missing row.
+            cursor.execute(
+                f"""
+                INSERT INTO block_cooldowns (
+                    provider, search_id, reason, consecutive_blocks,
+                    blocked_until_epoch, updated_at
+                )
+                VALUES ({p}, {p}, {p}, {p}, {p}, {p})
+                {tail}
+                """,
+                (provider_key, search_id, reason, 0, 0.0, timestamp),
+            )
+            current = self._select_block_cooldown(cursor, provider_key, search_id)
+            assert current is not None
+            if current.blocked_until_epoch > now:
+                return current
+
+            count = current.consecutive_blocks + 1
+            duration = min(
+                base_seconds * 2 ** min(count - 1, 16),
+                max(base_seconds, max_seconds),
+            )
+            record = BlockCooldownRecord(provider_key, search_id, reason, count, now + duration)
+            cursor.execute(
+                f"""
+                UPDATE block_cooldowns
+                SET reason = {p}, consecutive_blocks = {p},
+                    blocked_until_epoch = {p}, updated_at = {p}
+                WHERE provider = {p} AND search_id = {p}
+                """,
+                (reason, count, record.blocked_until_epoch, timestamp, provider_key, search_id),
+            )
+            return record
+
+    def clear_block_cooldown(
+        self, provider: str, search_id: int, *, run_started_epoch: float
+    ) -> None:
+        self.ensure_schema()
+        p = self._dialect.placeholder
+        with self._transaction() as cursor:
+            cursor.execute(
+                f"""
+                DELETE FROM block_cooldowns
+                WHERE provider = {p} AND search_id = {p} AND blocked_until_epoch <= {p}
+                """,
+                (normalize_provider_key(provider), search_id, run_started_epoch),
             )
 
     # ------------------------------------------------------------------

@@ -24,7 +24,11 @@ observer notification system, and an HTTP + WebSocket API for the website
    job is logged and waits for its own next interval without affecting its
    siblings; the `config/scrapper.yaml` backoff applies only when the provider
    loop itself fails.
-6. Each `Motor` fetches pages (`aiohttp` or Playwright `browser`), parses pages
+6. Each `Motor` first checks `block_cooldowns` for its store or job and skips
+   the cycle while a cooldown is active. Because the check happens after the
+   concurrency slot is acquired, it covers queued sibling jobs and restarts;
+   store-scoped motors also re-check after each page delay. Otherwise the
+   `Motor` fetches pages (`aiohttp` or Playwright `browser`), parses pages
    via its `PageScrapeStrategy`, synchronizes discoveries/updates through
    `ProviderCatalog` (First-Writer-Wins & Compare-And-Swap), reconciles missing
    items in $O(N + M)$ in-memory set operations, flushes cycle state and
@@ -120,7 +124,11 @@ Motors use `FETCH_STRATEGY` from `config/motors.yaml`:
   selector-based readiness checks.
 
 Browser mode can mark a motor as blocked when configured selectors or URL
-fragments indicate a gate, timeout, or anti-bot page.
+fragments indicate a gate, timeout, or anti-bot page. A navigation response with
+`cf-mitigated: challenge` or status 429/503 is reported immediately, without
+waiting for page selectors. Challenges are never solved or waited out:
+challenges and rate limits start a persisted, escalating cooldown (see
+[OPERATIONS.md](OPERATIONS.md#block-cooldowns)).
 
 ## Provider Boundaries
 

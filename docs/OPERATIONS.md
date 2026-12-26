@@ -75,11 +75,43 @@ During startup it returns `503` until the scraper leaves the `starting` state.
   package.
 - `browser_timeout`: increase `FETCH_TIMEOUT_SECONDS` or adjust
   `BROWSER_WAIT_SELECTOR`.
-- `browser_blocked`: review provider block selectors and backoff settings. The
-  `BLOCKED_BACKOFF_SECONDS` wait is per job and held in memory, so a restart
-  clears it.
+- `browser_blocked`: review provider block selectors and backoff settings.
+- `amazon_bot_challenge`, `amazon_captcha_blocked`, `cloudflare_challenge`,
+  `http_429_rate_limited`, `http_503_rate_limited`: the store refused the
+  request. The scraper does not solve or wait out challenges; it starts a
+  cooldown (see [Block Cooldowns](#block-cooldowns)).
+- `store_cooldown`: a sibling job was blocked while this one was paginating, so
+  it stopped early without reconciling.
+- `repeated_page`: a page brought no new products, so pagination stopped
+  without reconciling.
 - Provider concurrency: adjust `CONCURRENCY_LIMIT` in `config/motors.yaml`.
 - Empty persisted results: check provider parser tests and source markup.
+
+## Block Cooldowns
+
+Bot challenges, gate pages and rate limits start a cooldown stored in the
+`block_cooldowns` table, so a restart does not clear it. The wait starts at
+`BLOCKED_BACKOFF_SECONDS` (or `Retry-After` when longer, itself capped by
+`RATE_LIMIT_SLEEP_CAP`) and doubles per block
+episode up to `BLOCK_COOLDOWN_MAX_SECONDS`. `BLOCK_COOLDOWN_SCOPE` decides
+whether it covers the store (`search_id` 0) or one job. Skipped jobs make no
+request and write no `scrape_runs` row; `/health` shows the stored reason.
+`/health` also counts `repeated_page` as a blocked job. That is expected for
+multi-page Palacio listings and is not a cooldown. A run
+that starts after expiry and gets real pages removes the row and resets the
+escalation.
+
+Timeouts, navigation or startup errors, empty content and empty result pages are
+not persisted: their wait is per job and held in memory.
+
+To clear a cooldown by hand (here the whole Amazon store):
+
+```sql
+DELETE FROM block_cooldowns WHERE provider = 'az';
+```
+
+A job that was blocked in the running process also keeps an in-memory wait of
+one base step, which ends by itself or on restart.
 
 ## Data Safety
 

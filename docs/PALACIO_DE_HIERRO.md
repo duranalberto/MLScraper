@@ -26,6 +26,20 @@ Global search plus a page, and global search plus brand filters without a page,
 are rejected. Use an explicit `url` until the corresponding Palacio route shape
 has been analyzed.
 
+## Pagination Limitation
+
+The storefront's real pagination parameter is not known yet: a `start=` URL can
+return the first page again. `STOP_ON_REPEATED_PAGE` stops at the first page
+with no new product and records the run as `incomplete` (`repeated_page`). As a
+result, listings longer than one page are normally not reconciled, and products
+that disappear from them stay `active`.
+
+## Block Cooldown Scope
+
+Palacio uses `BLOCK_COOLDOWN_SCOPE: job`, so a Cloudflare challenge pauses only
+the blocked job while the other Palacio jobs keep running. See
+[OPERATIONS.md](OPERATIONS.md#block-cooldowns).
+
 ## Job Examples
 
 ```yaml

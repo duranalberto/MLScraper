@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from pathlib import Path
+import sqlite3
+import tempfile
 from typing import Any
 import unittest
 from unittest.mock import MagicMock, patch
@@ -25,9 +28,12 @@ from shared.articles.status import Status
 from shared.scraping.motor import Motor
 from utils.db import (
     MYSQL_SCHEMA_DDL,
+    SQLITE_SCHEMA_DDL,
+    BlockCooldownRecord,
     DatabaseConfig,
     MySQLPersistenceBackend,
     SQLitePersistenceBackend,
+    run_db_async,
     set_persistence_backend,
 )
 
@@ -504,7 +510,8 @@ class MySQLPersistenceBackendUnitTests(unittest.TestCase):
     """Verify MySQLPersistenceBackend SQL execution against mocked PyMySQL connections."""
 
     def test_mysql_schema_ddl_and_operations_execute_expected_sql(self) -> None:
-        self.assertEqual(len(MYSQL_SCHEMA_DDL), 11)
+        self.assertEqual(len(MYSQL_SCHEMA_DDL), 12)
+        self.assertEqual(len(SQLITE_SCHEMA_DDL), 12)
         executed_sql: list[str] = []
 
         mock_cursor = MagicMock()
@@ -596,6 +603,138 @@ class MySQLPersistenceBackendUnitTests(unittest.TestCase):
         self.assertTrue(
             any("CREATE TABLE IF NOT EXISTS provider_url_cache" in s for s in executed_sql)
         )
+
+
+class BlockCooldownPersistenceTests(unittest.IsolatedAsyncioTestCase):
+    """The ``block_cooldowns`` table: escalation, episodes, clearing and upgrades."""
+
+    def setUp(self) -> None:
+        self.backend = SQLitePersistenceBackend(":memory:")
+        self.addCleanup(self.backend.close)
+        self.backend.ensure_schema()
+
+    def _record(self, now: float, *, base: float = 1800, search_id: int = 0, reason: str = "r"):
+        return self.backend.record_block(
+            provider="az",
+            search_id=search_id,
+            reason=reason,
+            base_seconds=base,
+            max_seconds=21600,
+            now=now,
+        )
+
+    def test_missing_cooldown_is_none(self) -> None:
+        self.assertIsNone(self.backend.get_block_cooldown("az", 0))
+
+    def test_blocks_after_each_expiry_double_up_to_the_cap(self) -> None:
+        now = 1000.0
+        durations = []
+        for count in range(1, 7):
+            record = self._record(now)
+            self.assertEqual(record.consecutive_blocks, count)
+            durations.append(record.blocked_until_epoch - now)
+            now = record.blocked_until_epoch + 1
+
+        self.assertEqual(durations, [1800, 3600, 7200, 14400, 21600, 21600])
+
+    def test_base_above_the_cap_is_not_shortened(self) -> None:
+        record = self._record(0.0, base=30000)
+
+        self.assertEqual(record.blocked_until_epoch, 30000)
+
+    async def test_concurrent_blocks_in_one_episode_count_once(self) -> None:
+        first, second = await asyncio.gather(
+            *(
+                run_db_async(
+                    self.backend.record_block,
+                    provider="amazon",
+                    search_id=0,
+                    reason="r",
+                    base_seconds=1800,
+                    max_seconds=21600,
+                    now=1000.0,
+                )
+                for _ in range(2)
+            )
+        )
+
+        self.assertEqual(first, second)
+        self.assertEqual(
+            self.backend.get_block_cooldown("az", 0),
+            BlockCooldownRecord("az", 0, "r", 1, 2800.0),
+        )
+
+    def test_scopes_are_independent(self) -> None:
+        self._record(1000.0, search_id=0, reason="store")
+        self._record(1000.0, search_id=7, reason="job")
+
+        self.assertEqual(self.backend.get_block_cooldown("az", 0).reason, "store")  # type: ignore[union-attr]
+        self.assertEqual(self.backend.get_block_cooldown("az", 7).reason, "job")  # type: ignore[union-attr]
+        self.assertIsNone(self.backend.get_block_cooldown("lv", 0))
+
+    def test_clear_only_removes_a_cooldown_that_expired_before_the_run_started(self) -> None:
+        record = self._record(1000.0)
+
+        self.backend.clear_block_cooldown("az", 0, run_started_epoch=999.0)
+        self.assertEqual(self.backend.get_block_cooldown("az", 0), record)
+
+        self.backend.clear_block_cooldown("az", 0, run_started_epoch=record.blocked_until_epoch)
+        self.assertIsNone(self.backend.get_block_cooldown("az", 0))
+
+    def test_ensure_schema_upgrades_an_eleven_table_database_and_keeps_data(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "old.db"
+            old = sqlite3.connect(path)
+            for ddl in SQLITE_SCHEMA_DDL:
+                if "block_cooldowns" not in ddl:
+                    old.execute(ddl)
+            old.execute("INSERT INTO provider_url_cache VALUES ('lv', 'k', 'seg', 'url', 'today')")
+            old.commit()
+            old.close()
+
+            backend = SQLitePersistenceBackend(path)
+            self.addCleanup(backend.close)
+            backend.ensure_schema()
+
+            self.assertIsNone(backend.get_block_cooldown("az", 0))
+            self.assertEqual(backend.get_cached_url("lv", "k"), ("seg", "url"))
+
+    def test_mysql_record_block_upserts_a_placeholder_then_updates(self) -> None:
+        executed: list[tuple[str, Any]] = []
+        cursor = MagicMock()
+        cursor.execute.side_effect = lambda sql, params=None: executed.append(
+            (" ".join(sql.split()), params)
+        )
+        cursor.fetchone.return_value = {
+            "provider": "az",
+            "search_id": 0,
+            "reason": "old",
+            "consecutive_blocks": 1,
+            "blocked_until_epoch": 10.0,
+        }
+        conn = MagicMock()
+        conn.cursor.return_value.__enter__.return_value = cursor
+        backend = MySQLPersistenceBackend(DatabaseConfig(backend="mysql"))
+        backend._schema_ensured = True
+
+        with patch.object(backend, "_connect", return_value=conn):
+            record = backend.record_block(
+                provider="amazon",
+                search_id=0,
+                reason="new",
+                base_seconds=1800,
+                max_seconds=21600,
+                now=100.0,
+            )
+
+        self.assertEqual(record, BlockCooldownRecord("az", 0, "new", 2, 3700.0))
+        statements = [sql for sql, _ in executed]
+        self.assertEqual(len(statements), 3)
+        self.assertTrue(statements[0].startswith("INSERT INTO block_cooldowns"))
+        self.assertIn("ON DUPLICATE KEY UPDATE updated_at = VALUES(updated_at)", statements[0])
+        self.assertTrue(statements[1].startswith("SELECT"))
+        self.assertNotIn("FOR UPDATE", statements[1])
+        self.assertTrue(statements[2].startswith("UPDATE block_cooldowns"))
 
 
 class CasUpdateArticlePriceToleranceTests(unittest.TestCase):

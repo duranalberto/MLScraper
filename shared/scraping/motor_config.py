@@ -54,6 +54,15 @@ def apply_motor_config(motor: Any) -> None:
     motor.BROWSER_BLOCK_SELECTORS = coerce_string_tuple(
         get_setting(motor, "BROWSER_BLOCK_SELECTORS", class_config)
     )
+    motor.BLOCK_COOLDOWN_SCOPE = coerce_cooldown_scope(
+        get_setting(motor, "BLOCK_COOLDOWN_SCOPE", class_config)
+    )
+    motor.BLOCK_COOLDOWN_MAX_SECONDS = coerce_int(
+        get_setting(motor, "BLOCK_COOLDOWN_MAX_SECONDS", class_config)
+    )
+    motor.STOP_ON_REPEATED_PAGE = coerce_bool(
+        get_setting(motor, "STOP_ON_REPEATED_PAGE", class_config)
+    )
 
 
 def lookup_class_config(config: dict[str, Any], class_name: str) -> dict[str, Any]:
@@ -121,6 +130,24 @@ def coerce_fetch_strategy(value: Any) -> str:
     if strategy not in {"aiohttp", "browser"}:
         raise ValueError(f"FETCH_STRATEGY must be one of 'aiohttp' or 'browser', got {value!r}.")
     return strategy
+
+
+def coerce_cooldown_scope(value: Any) -> str:
+    """Coerce ``BLOCK_COOLDOWN_SCOPE`` to ``"store"`` or ``"job"``.
+
+    Args:
+        value: Raw YAML or class-level value.
+
+    Returns:
+        The lower-cased scope name.
+
+    Raises:
+        ValueError: If ``value`` is not one of the two scope names.
+    """
+    scope = value.strip().lower() if isinstance(value, str) else None
+    if scope not in {"store", "job"}:
+        raise ValueError(f"BLOCK_COOLDOWN_SCOPE must be one of 'store' or 'job', got {value!r}.")
+    return scope
 
 
 def coerce_optional_str(value: Any) -> str | None:

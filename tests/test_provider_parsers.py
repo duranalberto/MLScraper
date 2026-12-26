@@ -7,6 +7,7 @@ from unittest.mock import patch
 from bs4 import BeautifulSoup
 
 from provider.amazon.motor import Amazon
+from provider.amazon.parser import parse_search_page
 from provider.amazon.options import Brand as AmazonBrand
 from provider.amazon.options import Seller as AmazonSeller
 from provider.amazon.urls import build_amazon_url, build_search_url, preview_amazon_url
@@ -110,6 +111,94 @@ class AmazonUrlTests(unittest.TestCase):
             build_search_url("apple", seller="missing")
         with self.assertRaisesRegex(ValueError, "Unknown Amazon brand"):
             build_search_url("apple", brand="missing")
+
+
+_INTERSTITIAL_META = (
+    '<meta http-equiv="Refresh" content="5; URL=\'/s?k=macbook&bm-verify=AAQAAAAN\'" />'
+)
+_INTERSTITIAL_SCRIPT = """
+<script>
+  function triggerInterstitialChallenge() {
+    var xhr = new XMLHttpRequest();
+    xhr.open("POST", "/_sec/verify?provider=interstitial", false);
+  }
+</script>
+"""
+
+
+class AmazonChallengeDetectionTests(unittest.TestCase):
+    URL = "https://www.amazon.com.mx/s?k=macbook"
+
+    def test_interstitial_is_reported_as_a_bot_challenge(self) -> None:
+        cases = {
+            "both": (_INTERSTITIAL_META, _INTERSTITIAL_SCRIPT),
+            "meta only": (_INTERSTITIAL_META, ""),
+            "script only": ("", _INTERSTITIAL_SCRIPT),
+            "trigger call only": ("", "<script>triggerInterstitialChallenge();</script>"),
+            "verify path only": ("", '<script>post("/_sec/verify?provider=interstitial")</script>'),
+        }
+        for name, (meta, script) in cases.items():
+            with self.subTest(name):
+                html = f"<html><head><noscript>{meta}</noscript></head><body>{script}</body></html>"
+
+                result = parse_search_page(html, self.URL)
+
+                self.assertEqual(result.blocked_reason, "amazon_bot_challenge")
+                self.assertEqual(result.items, [])
+                self.assertIsNone(result.next_url)
+                self.assertTrue(result.incomplete)
+
+    def test_page_with_result_cards_is_never_a_bot_challenge(self) -> None:
+        html = f"""
+        {_INTERSTITIAL_META}{_INTERSTITIAL_SCRIPT}
+        <div data-component-type="s-search-result" data-asin="B012345678">
+          <h2><span>Apple MacBook Test</span></h2>
+          <span class="a-price"><span class="a-offscreen">$12,999.50</span></span>
+          <a href="/dp/B012345678?bm-verify=abc">link</a>
+        </div>
+        """
+
+        result = parse_search_page(html, self.URL)
+
+        self.assertIsNone(result.blocked_reason)
+        self.assertEqual(len(result.items), 1)
+
+    def test_captcha_and_missing_results_reasons_are_unchanged(self) -> None:
+        captcha = parse_search_page(
+            f'<form action="/errors/validateCaptcha"></form>{_INTERSTITIAL_SCRIPT}', self.URL
+        )
+        missing = parse_search_page(
+            '<a href="/x?bm-verify=1">bm-verify</a><meta http-equiv="refresh" content="5">',
+            self.URL,
+        )
+
+        self.assertEqual(captcha.blocked_reason, "amazon_captcha_blocked")
+        self.assertIsNone(missing.blocked_reason)
+        self.assertEqual(missing.incomplete_reason, "amazon_results_missing")
+
+    def test_normal_pages_without_cards_are_not_bot_challenges(self) -> None:
+        cases = {
+            "no results": (
+                "<html><body><span>No hay resultados para tu busqueda</span>"
+                '<script src="/akam/13/abc123"></script></body></html>'
+            ),
+            "script mentions bm-verify": (
+                '<html><body><script>var tracking = "/x?bm-verify=1";</script></body></html>'
+            ),
+            "external verify script": (
+                '<html><body><script src="/_sec/cp_challenge/ak.js"></script></body></html>'
+            ),
+            "plain refresh": (
+                '<html><head><meta http-equiv="refresh" content="300"></head></html>'
+            ),
+            "empty document": "",
+        }
+        for name, html in cases.items():
+            with self.subTest(name):
+                result = parse_search_page(html, self.URL)
+
+                self.assertIsNone(result.blocked_reason)
+                self.assertEqual(result.incomplete_reason, "amazon_results_missing")
 
 
 class MercadoLibreUrlTests(unittest.TestCase):

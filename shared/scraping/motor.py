@@ -20,7 +20,12 @@ from shared.articles.lifecycle import ArticleLifecycle
 from shared.articles.repository import ArticleRepository
 from shared.articles.status import Status
 from shared.articles.stream import Stream
-from utils.db import ScrapeRunRecord, get_persistence_backend
+from utils.db import (
+    BlockCooldownRecord,
+    ScrapeRunRecord,
+    get_persistence_backend,
+    run_db_async,
+)
 
 from . import motor_config
 from .fetchers import get_fetcher
@@ -48,6 +53,9 @@ class Motor(ABC):
     FETCH_TIMEOUT_SECONDS: int | None = None
     BROWSER_WAIT_SELECTOR: str | None = None
     BROWSER_BLOCK_SELECTORS: tuple[str, ...] | None = None
+    BLOCK_COOLDOWN_SCOPE: str | None = None
+    BLOCK_COOLDOWN_MAX_SECONDS: int | None = None
+    STOP_ON_REPEATED_PAGE: bool | None = None
     HOLD_MISS_THRESHOLD: int = 3
 
     def __init__(
@@ -73,12 +81,14 @@ class Motor(ABC):
         self.debug = debug
         self.blocked_until: float = 0.0
         self.blocked_reason: str | None = None
+        self._pending_block: tuple[str, float] | None = None
         self._scrape_incomplete: bool = False
         self._last_page_fetched_epoch: float | None = None
         self._cycle_pages_fetched: int = 0
         self._cycle_new_count: int = 0
         self._cycle_updated_count: int = 0
         self._cycle_missing_count: int = 0
+        self._cycle_seen_identifiers: set[str] = set()
         self.page_strategy: PageScrapeStrategy | None = (
             page_strategy if page_strategy is not None else self.PAGE_STRATEGY
         )
@@ -154,6 +164,7 @@ class Motor(ABC):
         self._cycle_new_count = 0
         self._cycle_updated_count = 0
         self._cycle_missing_count = 0
+        self._cycle_seen_identifiers = set()
         cycle_started_at = str(datetime_lib.now())
         cycle_start_clock = time.time()
 
@@ -166,6 +177,18 @@ class Motor(ABC):
                 )
             return
         self.blocked_reason = None
+        self._pending_block = None
+
+        cooldown = await self._load_cooldown()
+        if cooldown is not None and cooldown.blocked_until_epoch > cycle_start_clock:
+            self.blocked_reason = cooldown.reason
+            if self.debug:
+                logger.warning(
+                    "Skipping '%s' during a persisted cooldown (%s).",
+                    self.job_id,
+                    cooldown.reason,
+                )
+            return
 
         try:
             if caller and self.is_first_run and not silent:
@@ -221,6 +244,11 @@ class Motor(ABC):
         elif self.search_id > 0:
             await self.flush_cycle()
 
+        # A repeated page still means the store served real pages.
+        served = not self._scrape_incomplete or self.blocked_reason == "repeated_page"
+        if cooldown is not None and served:
+            await self._clear_cooldown(cycle_start_clock)
+
     def scrape_page(self, body: dict) -> Tuple[List[Any], Optional[str]]:
         """Execute the configured :class:`PageScrapeStrategy` and return ``(items, next_url)``."""
         if self.page_strategy is None:
@@ -245,7 +273,7 @@ class Motor(ABC):
         """Apply block and completeness state from a :class:`PageScrapeResult`."""
         if result.blocked_reason:
             self._scrape_incomplete = True
-            self.mark_blocked(result.blocked_reason, self.BLOCKED_BACKOFF_SECONDS)
+            self.mark_blocked(result.blocked_reason, self.BLOCKED_BACKOFF_SECONDS, persist=True)
             if self.debug:
                 logger.warning(
                     "%s returned a blocked/gated page (%s) for '%s' at %s.",
@@ -289,8 +317,16 @@ class Motor(ABC):
             caller=caller,
             silent=silent,
         )
+        await self._persist_pending_block()
         if next_url:
             await self._sleep_before_next_page()
+            # A sibling job may have been blocked while this one was waiting.
+            if self.BLOCK_COOLDOWN_SCOPE == "store":
+                cooldown = await self._load_cooldown()
+                if cooldown is not None and cooldown.blocked_until_epoch > time.time():
+                    self._scrape_incomplete = True
+                    self.blocked_reason = "store_cooldown"
+                    return None
         return next_url
 
     async def _scrape_page(
@@ -353,6 +389,22 @@ class Motor(ABC):
                 current_url,
             )
             return None
+
+        if self.STOP_ON_REPEATED_PAGE:
+            identifiers = {
+                str(item.get("identifier") if isinstance(item, dict) else item.identifier)
+                for item in items
+            }
+            if identifiers and identifiers <= self._cycle_seen_identifiers:
+                self._scrape_incomplete = True
+                self.blocked_reason = "repeated_page"
+                logger.warning(
+                    "Repeated result page for '%s' at %s; stopping pagination.",
+                    self.job_id,
+                    current_url,
+                )
+                return None
+            self._cycle_seen_identifiers |= identifiers
 
         for item in items:
             article, is_new, is_updated = self.save(item)
@@ -488,14 +540,75 @@ class Motor(ABC):
             host = host[4:]
         return host
 
-    def mark_blocked(self, reason: str, cooldown: float | int | None = None) -> None:
+    def mark_blocked(
+        self, reason: str, cooldown: float | int | None = None, *, persist: bool = False
+    ) -> None:
+        """Record a block reason and optional backoff cooldown.
+
+        Args:
+            reason: Machine-readable block reason.
+            cooldown: Backoff in seconds, held in memory for this job.
+            persist: Also queue the cooldown to be written to the database.
+        """
         self.blocked_reason = reason
         if cooldown and cooldown > 0:
+            if persist:
+                self._pending_block = (reason, float(cooldown))
             try:
                 loop = asyncio.get_running_loop()
             except RuntimeError:
                 return
             self.blocked_until = loop.time() + float(cooldown)
+
+    @property
+    def _cooldown_search_id(self) -> int:
+        return self.search_id if self.BLOCK_COOLDOWN_SCOPE == "job" else 0
+
+    async def _load_cooldown(self) -> BlockCooldownRecord | None:
+        try:
+            return await run_db_async(
+                self.catalog.backend.get_block_cooldown,
+                self.provider_key,
+                self._cooldown_search_id,
+            )
+        except Exception:
+            logger.warning(
+                "Could not read the block cooldown for '%s'.", self.job_id, exc_info=True
+            )
+            return None
+
+    async def _persist_pending_block(self) -> None:
+        pending, self._pending_block = self._pending_block, None
+        if pending is None:
+            return
+        reason, base_seconds = pending
+        try:
+            await run_db_async(
+                self.catalog.backend.record_block,
+                provider=self.provider_key,
+                search_id=self._cooldown_search_id,
+                reason=reason,
+                base_seconds=base_seconds,
+                max_seconds=self.BLOCK_COOLDOWN_MAX_SECONDS,
+                now=time.time(),
+            )
+        except Exception:
+            logger.warning(
+                "Could not persist the block cooldown for '%s'.", self.job_id, exc_info=True
+            )
+
+    async def _clear_cooldown(self, run_started_epoch: float) -> None:
+        try:
+            await run_db_async(
+                self.catalog.backend.clear_block_cooldown,
+                self.provider_key,
+                self._cooldown_search_id,
+                run_started_epoch=run_started_epoch,
+            )
+        except Exception:
+            logger.warning(
+                "Could not clear the block cooldown for '%s'.", self.job_id, exc_info=True
+            )
 
     async def _sleep_before_next_page(self) -> None:
         low, high = self.page_delay_range

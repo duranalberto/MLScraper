@@ -24,6 +24,8 @@ the following tables:
     threshold, channel config) resolved by
     :class:`shared.settings.resolver.SettingsResolver`.
 11. ``job_notification_rules``: Same shape, scoped to one search.
+12. ``block_cooldowns``: Persisted, escalating cooldown after a bot challenge
+    or rate limit, per store (``search_id`` 0) or per search.
 
 Split across submodules by responsibility:
 
@@ -43,6 +45,7 @@ from __future__ import annotations
 
 from .models import (
     MAX_DB_HISTORY,
+    BlockCooldownRecord,
     DatabaseConfig,
     NotificationEventRecord,
     NotificationRuleRecord,
@@ -73,6 +76,7 @@ __all__ = [
     "MYSQL_SCHEMA_DDL",
     "PROVIDER_STORAGE_PREFIX_TO_KEY",
     "SQLITE_SCHEMA_DDL",
+    "BlockCooldownRecord",
     "DatabaseConfig",
     "MySQLPersistenceBackend",
     "NotificationEventRecord",

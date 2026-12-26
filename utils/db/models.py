@@ -97,6 +97,25 @@ class ScrapeRunRecord:
     error_reason: Optional[str] = None
 
 
+@dataclass(frozen=True)
+class BlockCooldownRecord:
+    """Row representation for the ``block_cooldowns`` table.
+
+    Attributes:
+        provider: Canonical store key.
+        search_id: Search the cooldown applies to, or ``0`` for the whole store.
+        reason: Machine-readable reason of the latest block.
+        consecutive_blocks: Block episodes since the last successful run.
+        blocked_until_epoch: Unix time at which the cooldown expires.
+    """
+
+    provider: str
+    search_id: int
+    reason: str
+    consecutive_blocks: int
+    blocked_until_epoch: float
+
+
 @dataclass
 class NotificationEventRecord:
     """Audit record for a notification event in ``notification_events``."""
@@ -163,7 +182,7 @@ class PersistenceBackend(Protocol):
     """Protocol implemented by relational persistence backends (MySQL and SQLite)."""
 
     def ensure_schema(self) -> None:
-        """Create all 11 relational tables and indexes if they do not exist."""
+        """Create all 12 relational tables and indexes if they do not exist."""
         ...
 
     def upsert_search(
@@ -296,6 +315,29 @@ class PersistenceBackend(Protocol):
         updated_at: str | None = None,
     ) -> None:
         """Upsert a resolved URL segment into ``provider_url_cache``."""
+        ...
+
+    def get_block_cooldown(self, provider: str, search_id: int) -> BlockCooldownRecord | None:
+        """Return the cooldown row for ``(provider, search_id)``, expired or not."""
+        ...
+
+    def record_block(
+        self,
+        *,
+        provider: str,
+        search_id: int,
+        reason: str,
+        base_seconds: float,
+        max_seconds: float,
+        now: float,
+    ) -> BlockCooldownRecord:
+        """Start or return the current block episode, doubling the wait per episode."""
+        ...
+
+    def clear_block_cooldown(
+        self, provider: str, search_id: int, *, run_started_epoch: float
+    ) -> None:
+        """Delete a cooldown that had already expired when the run started."""
         ...
 
     def upsert_store(

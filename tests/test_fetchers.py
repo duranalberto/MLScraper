@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from aiohttp import ClientError
 
+from shared.scraping import motor_config
 from shared.scraping.fetchers import AioHttpFetcher, BrowserFetcher
 
 
@@ -21,15 +22,19 @@ class FetcherDummyMotor:
     def __init__(self) -> None:
         self.blocked_reason: str | None = None
         self.blocked_cooldown: float | int | None = None
+        self.blocked_persist: bool | None = None
 
     def _retry_after_delay(self, value: str | None) -> float:
         if value is None:
             return 0.0
         return min(float(value), float(self.RATE_LIMIT_SLEEP_CAP))
 
-    def mark_blocked(self, reason: str, cooldown: float | int | None = None) -> None:
+    def mark_blocked(
+        self, reason: str, cooldown: float | int | None = None, *, persist: bool = False
+    ) -> None:
         self.blocked_reason = reason
         self.blocked_cooldown = cooldown
+        self.blocked_persist = persist
 
 
 class FakeResponse:
@@ -81,17 +86,20 @@ class FakePage:
         url: str = "https://example.test",
         goto_error: Exception | None = None,
         selector_error: bool = False,
+        response: Any = None,
     ) -> None:
         self.selectors = selectors or {}
         self._content = content
         self.url = url
         self.goto_error = goto_error
         self.selector_error = selector_error
+        self.response = response
         self.closed = False
 
-    async def goto(self, *args: Any, **kwargs: Any) -> None:
+    async def goto(self, *args: Any, **kwargs: Any) -> Any:
         if self.goto_error:
             raise self.goto_error
+        return self.response
 
     def locator(self, selector: str) -> FakeLocator:
         return FakeLocator(self.selectors.get(selector, 0), self.selector_error)
@@ -128,6 +136,7 @@ class AioHttpFetcherTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(session.calls, 2)
         self.assertEqual(motor.blocked_reason, "http_429_rate_limited")
         self.assertEqual(motor.blocked_cooldown, 10)
+        self.assertTrue(motor.blocked_persist)
         self.assertEqual(sleep.await_count, 2)
 
     async def test_403_breaks_without_retrying(self) -> None:
@@ -212,6 +221,7 @@ class BrowserFetcherEdgeTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIsNone(html)
         self.assertEqual(motor.blocked_reason, "browser_startup_error")
+        self.assertFalse(motor.blocked_persist)
 
     async def test_browser_navigation_timeout_marks_timeout_and_closes_page(self) -> None:
         motor = FetcherDummyMotor()
@@ -223,6 +233,7 @@ class BrowserFetcherEdgeTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIsNone(html)
         self.assertEqual(motor.blocked_reason, "browser_timeout")
+        self.assertFalse(motor.blocked_persist)
         self.assertTrue(page.closed)
 
     async def test_empty_browser_content_marks_empty_content(self) -> None:
@@ -235,6 +246,7 @@ class BrowserFetcherEdgeTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIsNone(html)
         self.assertEqual(motor.blocked_reason, "browser_empty_content")
+        self.assertFalse(motor.blocked_persist)
 
     async def test_url_block_selector_does_not_query_locator(self) -> None:
         motor = FetcherDummyMotor()
@@ -286,3 +298,132 @@ class BrowserFetcherEdgeTests(unittest.IsolatedAsyncioTestCase):
         )
         fake_context.add_init_script.assert_awaited_once()
         fetcher._context = None
+
+
+class FakeNavigationResponse:
+    def __init__(self, status: int = 200, headers: dict[str, str] | None = None) -> None:
+        self.status = status
+        self.headers = headers or {}
+
+
+class BrowserChallengeDetectionTests(unittest.IsolatedAsyncioTestCase):
+    """Bot challenges and rate limits seen by the headless browser."""
+
+    async def _fetch(self, motor: FetcherDummyMotor, page: FakePage) -> str | None:
+        fetcher = BrowserFetcher()
+        fetcher._get_context = AsyncMock(return_value=FakeContext(page))  # type: ignore[method-assign]
+        fetcher._wait_for_page = AsyncMock(wraps=fetcher._wait_for_page)  # type: ignore[method-assign]
+        self.wait_for_page = fetcher._wait_for_page
+        return await fetcher.fetch(motor, None, "https://example.test")
+
+    async def test_cf_mitigated_challenge_is_reported_without_waiting(self) -> None:
+        motor = FetcherDummyMotor()
+        page = FakePage(response=FakeNavigationResponse(403, {"cf-mitigated": "challenge"}))
+
+        html = await self._fetch(motor, page)
+
+        self.assertIsNone(html)
+        self.assertEqual(motor.blocked_reason, "cloudflare_challenge")
+        self.assertEqual(motor.blocked_cooldown, 10)
+        self.assertTrue(motor.blocked_persist)
+        self.wait_for_page.assert_not_awaited()
+        self.assertTrue(page.closed)
+
+    async def test_rate_limited_response_uses_the_longer_cooldown(self) -> None:
+        for status, headers, cooldown in (
+            (429, {"retry-after": "25"}, 25.0),
+            (503, {"retry-after": "2"}, 10.0),
+        ):
+            with self.subTest(status=status):
+                motor = FetcherDummyMotor()
+                page = FakePage(response=FakeNavigationResponse(status, headers))
+
+                html = await self._fetch(motor, page)
+
+                self.assertIsNone(html)
+                self.assertEqual(motor.blocked_reason, f"http_{status}_rate_limited")
+                self.assertEqual(motor.blocked_cooldown, cooldown)
+                self.assertTrue(motor.blocked_persist)
+                self.wait_for_page.assert_not_awaited()
+                self.assertTrue(page.closed)
+
+    async def test_missing_response_waits_for_the_page_as_before(self) -> None:
+        motor = FetcherDummyMotor()
+        page = FakePage(selectors={"section.results": 1}, content="<html>ok</html>")
+
+        self.assertEqual(await self._fetch(motor, page), "<html>ok</html>")
+        self.assertIsNone(motor.blocked_reason)
+
+    async def test_shipped_palacio_selectors_block_challenge_pages_on_first_poll(self) -> None:
+        selectors = tuple(
+            motor_config.lookup_class_config(motor_config.load_motor_config(), "PalacioDeHierro")[
+                "BROWSER_BLOCK_SELECTORS"
+            ]
+        )
+        pages = {
+            "challenge url": FakePage(url="https://example.test/tablets/?__cf_chl_rt_tk=abc"),
+            "spanish body": FakePage(
+                selectors={"body:has-text('Verificación de seguridad en curso')": 1}
+            ),
+        }
+        for name, page in pages.items():
+            with self.subTest(name):
+                motor = FetcherDummyMotor()
+                motor.BROWSER_BLOCK_SELECTORS = selectors
+
+                with patch("shared.scraping.fetchers.asyncio.sleep", new=AsyncMock()) as sleep:
+                    html = await self._fetch(motor, page)
+
+                self.assertIsNone(html)
+                self.assertEqual(motor.blocked_reason, "browser_blocked")
+                self.assertTrue(motor.blocked_persist)
+                sleep.assert_not_awaited()
+
+    async def test_normal_page_with_challenge_platform_script_is_not_blocked(self) -> None:
+        motor = FetcherDummyMotor()
+        motor.BROWSER_BLOCK_SELECTORS = tuple(
+            motor_config.lookup_class_config(motor_config.load_motor_config(), "PalacioDeHierro")[
+                "BROWSER_BLOCK_SELECTORS"
+            ]
+        )
+        content = '<script src="/cdn-cgi/challenge-platform/scripts/jsd/main.js"></script>'
+        page = FakePage(selectors={"section.results": 1}, content=content)
+
+        self.assertEqual(await self._fetch(motor, page), content)
+        self.assertIsNone(motor.blocked_reason)
+
+    async def test_cloudflare_served_pages_without_a_challenge_are_returned(self) -> None:
+        for status, headers in (
+            (200, {"server": "cloudflare", "cf-ray": "abc", "cf-cache-status": "HIT"}),
+            (403, {"server": "cloudflare"}),
+            (200, {"cf-mitigated": "other"}),
+        ):
+            with self.subTest(status=status, headers=headers):
+                motor = FetcherDummyMotor()
+                page = FakePage(
+                    selectors={"section.results": 1},
+                    content="<html>ok</html>",
+                    response=FakeNavigationResponse(status, headers),
+                )
+
+                self.assertEqual(await self._fetch(motor, page), "<html>ok</html>")
+                self.assertIsNone(motor.blocked_reason)
+
+    async def test_navigation_error_and_wait_timeout_are_not_persisted(self) -> None:
+        for name, page, reason in (
+            ("navigation", FakePage(goto_error=RuntimeError("reset")), "browser_navigation_error"),
+            ("wait", FakePage(), "browser_timeout"),
+        ):
+            with self.subTest(name):
+                motor = FetcherDummyMotor()
+                loop = Mock()
+                loop.time.side_effect = [0.0, 0.0, 10.0]
+
+                with (
+                    patch("shared.scraping.fetchers.asyncio.get_running_loop", return_value=loop),
+                    patch("shared.scraping.fetchers.asyncio.sleep", new=AsyncMock()),
+                ):
+                    self.assertIsNone(await self._fetch(motor, page))
+
+                self.assertEqual(motor.blocked_reason, reason)
+                self.assertFalse(motor.blocked_persist)

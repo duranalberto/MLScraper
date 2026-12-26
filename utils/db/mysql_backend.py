@@ -62,7 +62,7 @@ class MySQLPersistenceBackend(RelationalPersistenceBackend):
             return False
 
     def ensure_schema(self) -> None:
-        """Create all 11 relational tables if they do not exist and add missing columns."""
+        """Create all 12 relational tables if they do not exist and add missing columns."""
         with self._lock:
             if self._schema_ensured:
                 return

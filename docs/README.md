@@ -7,7 +7,7 @@
 | Document | Read When |
 | :--- | :--- |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Changing runtime flow, orchestrator/motor boundaries, FastAPI wiring, or observer notifications |
-| [DATA_MODEL.md](DATA_MODEL.md) | Modifying the 11-table relational schema, in-memory catalog cache, lifecycle states, or dominance rules |
+| [DATA_MODEL.md](DATA_MODEL.md) | Modifying the 12-table relational schema, in-memory catalog cache, lifecycle states, or dominance rules |
 | [CONFIGURATION.md](CONFIGURATION.md) | Editing `config/*.yaml`, `PERSISTENCE_BACKEND`, `DB_*` env vars, or Telegram notification setup |
 | [API.md](API.md) | Working on HTTP endpoints (`/health`, stores, jobs, articles) or the WebSocket `JobStreamHub` live feed |
 | [OPERATIONS.md](OPERATIONS.md) | Running the Dev Container (`compose.yaml` + `db` sidecar), building the Web UI, or debugging failure modes |

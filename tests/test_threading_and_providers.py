@@ -10,7 +10,7 @@ from collections import Counter
 from contextlib import suppress
 from pathlib import Path
 from typing import Any, cast
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import scraper.runtime.orchestrator as orchestrator_module
 import scraper.jobs.loader as jobs_loader
@@ -100,7 +100,9 @@ class AioHttpDummyMotor:
     def _retry_after_delay(self, value):
         return 0
 
-    def mark_blocked(self, reason: str, cooldown: float | int | None = None) -> None:
+    def mark_blocked(
+        self, reason: str, cooldown: float | int | None = None, *, persist: bool = False
+    ) -> None:
         self.blocked_reason = reason
 
 
@@ -679,6 +681,57 @@ class MercadoLibreStabilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(motor.blocked_reason, "browser_timeout")
         self.assertIn(existing, motor.active)
         self.assertEqual(len(motor.on_hold), 0)
+
+
+class StoreCooldownConcurrencyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_queued_siblings_do_not_fetch_after_the_first_is_blocked(self) -> None:
+        fetched: list[str] = []
+        with empty_article_storage():
+            motors = [
+                Amazon(job, build_amazon_url(query=job), storage_path=f"tests/{job}.json")
+                for job in ("one", "two", "three")
+            ]
+
+        async def fake_fetch(session, url, retries=3):
+            fetched.append(url)
+            return '<form action="/errors/validateCaptcha"></form>'
+
+        for motor in motors:
+            motor._fetch = fake_fetch
+        limiter = concurrency_module.ProviderConcurrencyLimiter(logger=Mock())
+
+        await asyncio.gather(*(limiter.run(motor, AsyncMock()) for motor in motors))
+
+        self.assertEqual(len(fetched), 1)
+        self.assertEqual({motor.blocked_reason for motor in motors}, {"amazon_captcha_blocked"})
+
+    async def test_limit_two_lets_both_in_flight_jobs_share_one_episode(self) -> None:
+        fetched: list[str] = []
+        with empty_article_storage():
+            motors = [
+                Amazon(job, build_amazon_url(query=job), storage_path=f"tests/{job}.json")
+                for job in ("one", "two", "three")
+            ]
+        both_in_flight = asyncio.Event()
+
+        async def fake_fetch(session, url, retries=3):
+            fetched.append(url)
+            if len(fetched) == 2:
+                both_in_flight.set()
+            await asyncio.wait_for(both_in_flight.wait(), timeout=1)
+            return '<form action="/errors/validateCaptcha"></form>'
+
+        for motor in motors:
+            motor._fetch = fake_fetch
+            motor.CONCURRENCY_LIMIT = 2
+        limiter = concurrency_module.ProviderConcurrencyLimiter(logger=Mock())
+
+        await asyncio.gather(*(limiter.run(motor, AsyncMock()) for motor in motors))
+
+        row = motors[0].catalog.backend.get_block_cooldown("az", 0)
+        assert row is not None
+        self.assertEqual(len(fetched), 2)
+        self.assertEqual(row.consecutive_blocks, 1)
 
 
 class ProviderParserFixtureTests(unittest.TestCase):

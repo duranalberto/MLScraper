@@ -123,10 +123,25 @@ def _parse_search_item(item: Tag, *, domain: str = DEFAULT_DOMAIN) -> dict[str, 
 
 
 def _blocked_page_reason(soup: BeautifulSoup) -> str | None:
-    """Detect Amazon CAPTCHA or automated-access block pages."""
+    """Detect Amazon CAPTCHA, bot-challenge or automated-access block pages."""
     if soup.find("form", attrs={"action": "/errors/validateCaptcha"}):
         return "amazon_captcha_blocked"
     text = soup.get_text(" ", strip=True).lower()
     if "api-services-support@amazon.com" in text or "validatecaptcha" in text:
         return "amazon_captcha_blocked"
+    if _is_bot_challenge(soup):
+        return "amazon_bot_challenge"
     return None
+
+
+def _is_bot_challenge(soup: BeautifulSoup) -> bool:
+    """Detect the Akamai interstitial served instead of a result page."""
+    if soup.find("div", {"data-component-type": "s-search-result"}):
+        return False
+    for meta in soup.find_all("meta", attrs={"http-equiv": re.compile(r"^refresh$", re.I)}):
+        if "bm-verify" in str(meta.get("content", "")):
+            return True
+    markers = ("triggerInterstitialChallenge", "/_sec/verify?provider=interstitial")
+    return any(
+        marker in (script.string or "") for script in soup.find_all("script") for marker in markers
+    )

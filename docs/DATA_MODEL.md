@@ -21,7 +21,7 @@ file-based fallback.
 
 ---
 
-## 2. Relational Database Schema (11 Tables)
+## 2. Relational Database Schema (12 Tables)
 
 The relational schema is defined in `utils/db/schema.py` (`MYSQL_SCHEMA_DDL` and
 `SQLITE_SCHEMA_DDL`). `ensure_schema` in each backend adds the columns that were
@@ -72,6 +72,11 @@ introduced later: `searches.schedule_interval_seconds`,
 11. **`job_notification_rules`**: Same shape as `store_notification_rules`,
     scoped to one job (`UNIQUE (search_id, event_type)`, `FOREIGN KEY
     (search_id) REFERENCES searches (id)`).
+12. **`block_cooldowns`**: Persisted cooldown after a bot challenge or rate
+    limit (`PRIMARY KEY (provider, search_id)`; `search_id` `0` means the whole
+    store, so there is no foreign key). Holds `reason`, `consecutive_blocks`,
+    `blocked_until_epoch`, and `updated_at`. See
+    [OPERATIONS.md](OPERATIONS.md#block-cooldowns).
 
 `SettingsResolver` (`shared/settings/resolver.py`) resolves tables 9-11
 against the system YAML defaults (`config/scheduling.yaml`,

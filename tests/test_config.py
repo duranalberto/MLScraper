@@ -89,6 +89,9 @@ class MotorConfigTests(unittest.TestCase):
                 "FETCH_TIMEOUT_SECONDS": 30,
                 "BROWSER_WAIT_SELECTOR": "  section.results  ",
                 "BROWSER_BLOCK_SELECTORS": [" body.blocked ", "", "url*=gate"],
+                "BLOCK_COOLDOWN_SCOPE": " JOB ",
+                "BLOCK_COOLDOWN_MAX_SECONDS": "7200",
+                "STOP_ON_REPEATED_PAGE": True,
             }
         }
         motor = SimpleNamespace()
@@ -101,6 +104,41 @@ class MotorConfigTests(unittest.TestCase):
         self.assertEqual(motor.FETCH_STRATEGY, "browser")
         self.assertEqual(motor.BROWSER_WAIT_SELECTOR, "section.results")
         self.assertEqual(motor.BROWSER_BLOCK_SELECTORS, ("body.blocked", "url*=gate"))
+        self.assertEqual(motor.BLOCK_COOLDOWN_SCOPE, "job")
+        self.assertEqual(motor.BLOCK_COOLDOWN_MAX_SECONDS, 7200)
+        self.assertIs(motor.STOP_ON_REPEATED_PAGE, True)
+
+    def test_cooldown_scope_rejects_unknown_values(self) -> None:
+        for value in ("provider", "", None, 0):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "BLOCK_COOLDOWN_SCOPE"):
+                    motor_config.coerce_cooldown_scope(value)
+
+    def test_shipped_cooldown_settings_scope_palacio_per_job(self) -> None:
+        config = motor_config.load_motor_config()
+        expected = {
+            "Amazon": ("store", False),
+            "MercadoLibre": ("store", False),
+            "Liverpool": ("store", False),
+            "PalacioDeHierro": ("job", True),
+        }
+
+        for class_name, (scope, stop_on_repeat) in expected.items():
+            with self.subTest(provider=class_name):
+                merged = motor_config.lookup_class_config(config, class_name)
+                self.assertEqual(merged["BLOCK_COOLDOWN_SCOPE"], scope)
+                self.assertEqual(merged["BLOCK_COOLDOWN_MAX_SECONDS"], 21600)
+                self.assertIs(merged["STOP_ON_REPEATED_PAGE"], stop_on_repeat)
+
+    def test_shipped_palacio_block_selectors(self) -> None:
+        merged = motor_config.lookup_class_config(
+            motor_config.load_motor_config(), "PalacioDeHierro"
+        )
+
+        self.assertEqual(
+            merged["BROWSER_BLOCK_SELECTORS"],
+            ["url*=__cf_chl_", "body:has-text('Verificación de seguridad en curso')"],
+        )
 
     def test_coercers_reject_invalid_values(self) -> None:
         invalid_calls = [

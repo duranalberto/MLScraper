@@ -84,7 +84,20 @@ Important keys:
 - `FRESH_SESSION_PER_PAGE`: whether each page gets a new HTTP session.
 - `MAX_RATE_LIMIT_RETRIES`: retry limit for rate-limit responses.
 - `RATE_LIMIT_SLEEP_CAP`: maximum retry sleep from rate-limit handling.
-- `BLOCKED_BACKOFF_SECONDS`: cooldown after a block or gate.
+- `BLOCKED_BACKOFF_SECONDS`: first cooldown step after a block or gate. For bot
+  challenges and rate limits the cooldown is persisted and doubles with each
+  further block episode; timeouts, navigation errors and empty pages use this
+  value in memory only.
+- `BLOCK_COOLDOWN_SCOPE`: `store` pauses every job of the store after a
+  challenge or rate limit; `job` pauses only the blocked job. Default `store`;
+  Palacio de Hierro uses `job`.
+- `BLOCK_COOLDOWN_MAX_SECONDS`: cap for the doubling cooldown (default `21600`).
+  It never shortens a `BLOCKED_BACKOFF_SECONDS` or `Retry-After` wait that is
+  already longer (`Retry-After` is capped by `RATE_LIMIT_SLEEP_CAP`).
+- `STOP_ON_REPEATED_PAGE`: stop pagination when a page adds no new product
+  identifier. The run is recorded as `incomplete` with `repeated_page`, so
+  missing items are not reconciled. Default `false`; Palacio de Hierro uses
+  `true`.
 - `CONCURRENCY_LIMIT`: provider-level concurrent job limit.
 - `FETCH_STRATEGY`: `aiohttp` or `browser`.
 - `FETCH_TIMEOUT_SECONDS`: fetch timeout in seconds.

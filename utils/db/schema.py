@@ -1,6 +1,6 @@
 """Relational schema DDL and the provider/store key-normalization helper.
 
-Defines the 11-table MySQL/MariaDB and SQLite DDL used by
+Defines the 12-table MySQL/MariaDB and SQLite DDL used by
 :class:`utils.db.mysql_backend.MySQLPersistenceBackend` and
 :class:`utils.db.sqlite_backend.SQLitePersistenceBackend`, and
 :func:`normalize_provider_key`, the single place that maps a provider name or
@@ -30,7 +30,7 @@ def normalize_provider_key(provider_or_path: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Complete 11-Table MySQL 8.0 / MariaDB DDL Specification
+# Complete 12-Table MySQL 8.0 / MariaDB DDL Specification
 # ---------------------------------------------------------------------------
 
 MYSQL_SCHEMA_DDL: tuple[str, ...] = (
@@ -229,6 +229,17 @@ MYSQL_SCHEMA_DDL: tuple[str, ...] = (
             ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     """,
+    """
+    CREATE TABLE IF NOT EXISTS block_cooldowns (
+        provider VARCHAR(16) NOT NULL COMMENT 'Store key: az, lv, ml, ph',
+        search_id BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '0 = whole store',
+        reason VARCHAR(128) NOT NULL,
+        consecutive_blocks INT NOT NULL DEFAULT 0,
+        blocked_until_epoch DOUBLE NOT NULL DEFAULT 0,
+        updated_at VARCHAR(64) NOT NULL,
+        PRIMARY KEY (provider, search_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
 )
 
 SQLITE_SCHEMA_DDL: tuple[str, ...] = (
@@ -387,6 +398,17 @@ SQLITE_SCHEMA_DDL: tuple[str, ...] = (
         updated_at TEXT NOT NULL,
         UNIQUE (search_id, event_type),
         FOREIGN KEY (search_id) REFERENCES searches (id) ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS block_cooldowns (
+        provider TEXT NOT NULL,
+        search_id INTEGER NOT NULL DEFAULT 0,
+        reason TEXT NOT NULL,
+        consecutive_blocks INTEGER NOT NULL DEFAULT 0,
+        blocked_until_epoch REAL NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (provider, search_id)
     )
     """,
 )

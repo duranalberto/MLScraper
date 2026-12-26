@@ -54,7 +54,10 @@ PageScrapeResult(
 
 `next_url` should be `None` when there is no next page. Set `blocked_reason` when
 the page is an anti-bot or login gate, and `incomplete_reason` when the expected
-results are missing, so items are not wrongly marked as gone.
+results are missing, so items are not wrongly marked as gone. A `blocked_reason`
+also starts a persisted, escalating cooldown for the store or job when
+`BLOCKED_BACKOFF_SECONDS` is above zero (see
+[CONFIGURATION.md](CONFIGURATION.md#configmotorsyaml)).
 
 Required item fields:
 

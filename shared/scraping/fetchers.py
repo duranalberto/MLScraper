@@ -29,8 +29,16 @@ class FetchTarget(Protocol):
         """Compute retry delay seconds from an HTTP ``Retry-After`` header."""
         ...
 
-    def mark_blocked(self, reason: str, cooldown: float | int | None = None) -> None:
-        """Record a temporary block reason and optional backoff cooldown."""
+    def mark_blocked(
+        self, reason: str, cooldown: float | int | None = None, *, persist: bool = False
+    ) -> None:
+        """Record a temporary block reason and optional backoff cooldown.
+
+        Args:
+            reason: Machine-readable block reason.
+            cooldown: Backoff in seconds.
+            persist: Also persist the cooldown, for challenges and rate limits.
+        """
         ...
 
 
@@ -127,6 +135,7 @@ class AioHttpFetcher:
                             motor.mark_blocked(
                                 f"http_{resp.status}_rate_limited",
                                 max(wait, float(motor.BLOCKED_BACKOFF_SECONDS)),
+                                persist=True,
                             )
                             if motor.debug:
                                 logger.warning(
@@ -185,7 +194,9 @@ class BrowserFetcher:
 
         try:
             timeout_ms = int(motor.FETCH_TIMEOUT_SECONDS) * 1000
-            await page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
+            response = await page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
+            if response is not None and self._is_refused(motor, response, url):
+                return None
             return await self._wait_for_page(motor, page)
         except Exception as exc:
             reason = (
@@ -200,6 +211,27 @@ class BrowserFetcher:
         finally:
             with suppress(Exception):
                 await page.close()
+
+    @staticmethod
+    def _is_refused(motor: Any, response: Any, url: str) -> bool:
+        """Mark ``motor`` blocked when the navigation response is a challenge or rate limit."""
+        headers = response.headers
+        if headers.get("cf-mitigated") == "challenge":
+            reason = "cloudflare_challenge"
+            cooldown = motor.BLOCKED_BACKOFF_SECONDS
+        elif response.status in {429, 503}:
+            reason = f"http_{response.status}_rate_limited"
+            cooldown = max(
+                motor._retry_after_delay(headers.get("retry-after")),
+                float(motor.BLOCKED_BACKOFF_SECONDS),
+            )
+        else:
+            return False
+
+        motor.mark_blocked(reason, cooldown, persist=True)
+        if motor.debug:
+            logger.warning("Browser fetch refused (%s) for %s.", reason, url)
+        return True
 
     async def close(self) -> None:
         """Close the shared Playwright browser context and Chromium process."""
@@ -261,7 +293,7 @@ class BrowserFetcher:
 
         while asyncio.get_running_loop().time() < deadline:
             if await self._is_blocked(page, motor.BROWSER_BLOCK_SELECTORS):
-                motor.mark_blocked("browser_blocked", motor.BLOCKED_BACKOFF_SECONDS)
+                motor.mark_blocked("browser_blocked", motor.BLOCKED_BACKOFF_SECONDS, persist=True)
                 if motor.debug:
                     logger.warning(
                         "Browser fetch blocked for '%s' at %s.",
