@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import unittest
 from typing import Any, cast
 from unittest.mock import AsyncMock, Mock, patch
@@ -11,7 +12,7 @@ from shared.scraping.fetchers import AioHttpFetcher, BrowserFetcher
 
 
 class FetcherDummyMotor:
-    FETCH_TIMEOUT_SECONDS = 5
+    FETCH_TIMEOUT_SECONDS: int = 5
     MAX_RATE_LIMIT_RETRIES = 2
     RATE_LIMIT_SLEEP_CAP = 30
     BLOCKED_BACKOFF_SECONDS = 10
@@ -427,3 +428,182 @@ class BrowserChallengeDetectionTests(unittest.IsolatedAsyncioTestCase):
 
                 self.assertEqual(motor.blocked_reason, reason)
                 self.assertFalse(motor.blocked_persist)
+
+
+class FakeBrowser:
+    def __init__(self) -> None:
+        self.connected = True
+
+    def is_connected(self) -> bool:
+        return self.connected
+
+
+class CrashablePage(FakePage):
+    """Page whose browser can die while navigating or while waiting for content."""
+
+    def __init__(self, context: "CrashableContext", crash_on: str | None) -> None:
+        super().__init__(selectors={"section.results": 1}, content="<html>ok</html>")
+        self.context = context
+        self.crash_on = crash_on
+
+    async def goto(self, *args: Any, **kwargs: Any) -> Any:
+        await asyncio.sleep(0)
+        if self.crash_on == "goto":
+            self.context.browser.connected = False
+        if not self.context.browser.connected:
+            raise RuntimeError("Target page, context or browser has been closed")
+        if self.crash_on == "wait":
+            self.context.browser.connected = False
+            self.selector_error = True
+        return None
+
+
+class CrashableContext:
+    def __init__(self, crash_on: str | None = None) -> None:
+        self.browser = FakeBrowser()
+        self.crash_on = crash_on
+        self.add_init_script = AsyncMock()
+        self.close = AsyncMock()
+
+    async def new_page(self) -> CrashablePage:
+        if not self.browser.connected:
+            raise RuntimeError("Target page, context or browser has been closed")
+        return CrashablePage(self, self.crash_on)
+
+
+class BrowserRelaunchTests(unittest.IsolatedAsyncioTestCase):
+    """A dead Chromium process must not take browser stores down until a restart."""
+
+    def _fetcher(self, *contexts: CrashableContext) -> BrowserFetcher:
+        remaining = list(contexts)
+
+        async def launch(**_: Any) -> Any:
+            context = remaining.pop(0)
+            return Mock(
+                new_context=AsyncMock(return_value=context),
+                is_connected=context.browser.is_connected,
+                close=AsyncMock(),
+            )
+
+        self.launch = AsyncMock(side_effect=launch)
+        playwright = Mock(stop=AsyncMock())
+        playwright.chromium.launch = self.launch
+        manager = Mock(start=AsyncMock(return_value=playwright))
+        patcher = patch("playwright.async_api.async_playwright", return_value=manager)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        fetcher = BrowserFetcher()
+        fetcher._lock = asyncio.Lock()
+        return fetcher
+
+    async def test_browser_that_died_between_fetches_is_replaced(self) -> None:
+        first, second = CrashableContext(), CrashableContext()
+        fetcher = self._fetcher(first, second)
+        self.assertIsNotNone(await fetcher.fetch(FetcherDummyMotor(), None, "https://x.test"))
+        first.browser.connected = False
+        motor = FetcherDummyMotor()
+
+        html = await fetcher.fetch(motor, None, "https://x.test")
+
+        self.assertEqual(html, "<html>ok</html>")
+        self.assertIsNone(motor.blocked_reason)
+        self.assertEqual(self.launch.await_count, 2)
+        first.close.assert_awaited_once()
+
+    async def test_crash_during_a_fetch_is_retried_once_on_a_new_browser(self) -> None:
+        for crash_on in ("goto", "wait"):
+            with self.subTest(crash_on):
+                fetcher = self._fetcher(CrashableContext(crash_on), CrashableContext())
+                motor = FetcherDummyMotor()
+
+                with patch("shared.scraping.fetchers.asyncio.sleep", new=AsyncMock()):
+                    html = await fetcher.fetch(motor, None, "https://x.test")
+
+                self.assertEqual(html, "<html>ok</html>")
+                self.assertIsNone(motor.blocked_reason)
+                self.assertEqual(self.launch.await_count, 2)
+
+    async def test_second_crash_gives_up_without_a_persisted_block(self) -> None:
+        fetcher = self._fetcher(*(CrashableContext("goto") for _ in range(3)))
+        motor = FetcherDummyMotor()
+
+        self.assertIsNone(await fetcher.fetch(motor, None, "https://x.test"))
+
+        self.assertEqual(motor.blocked_reason, "browser_navigation_error")
+        self.assertFalse(motor.blocked_persist)
+        self.assertEqual(self.launch.await_count, 2)
+
+    async def test_errors_and_challenges_on_a_live_browser_are_not_retried(self) -> None:
+        challenge = FakeNavigationResponse(403, {"cf-mitigated": "challenge"})
+        for page, reason in (
+            (FakePage(goto_error=RuntimeError("reset")), "browser_navigation_error"),
+            (FakePage(goto_error=TimeoutError("slow")), "browser_timeout"),
+            (FakePage(response=challenge), "cloudflare_challenge"),
+        ):
+            with self.subTest(reason):
+                context = CrashableContext()
+                context.new_page = AsyncMock(return_value=page)  # type: ignore[method-assign]
+                fetcher = self._fetcher(context, CrashableContext())
+                motor = FetcherDummyMotor()
+
+                self.assertIsNone(await fetcher.fetch(motor, None, "https://x.test"))
+
+                self.assertEqual(motor.blocked_reason, reason)
+                context.new_page.assert_awaited_once()
+                self.assertEqual(self.launch.await_count, 1)
+
+    async def test_two_fetches_hit_by_one_crash_share_one_relaunch(self) -> None:
+        fetcher = self._fetcher(CrashableContext("goto"), CrashableContext(), CrashableContext())
+        motors = [FetcherDummyMotor(), FetcherDummyMotor()]
+
+        pages = await asyncio.gather(*(fetcher.fetch(m, None, "https://x.test") for m in motors))
+
+        self.assertEqual(pages, ["<html>ok</html>"] * 2)
+        self.assertEqual([m.blocked_reason for m in motors], [None, None])
+        self.assertEqual(self.launch.await_count, 2)
+
+    async def test_context_that_cannot_open_pages_is_replaced(self) -> None:
+        """A dead Playwright driver leaves ``is_connected()`` stuck on ``True``."""
+        broken = CrashableContext()
+        broken.new_page = AsyncMock(  # type: ignore[method-assign]
+            side_effect=RuntimeError("Connection closed while reading from the driver")
+        )
+        fetcher = self._fetcher(broken, CrashableContext())
+        motor = FetcherDummyMotor()
+
+        self.assertEqual(await fetcher.fetch(motor, None, "https://x.test"), "<html>ok</html>")
+
+        self.assertIsNone(motor.blocked_reason)
+        self.assertEqual(self.launch.await_count, 2)
+
+    async def test_sibling_of_a_discarded_browser_is_retried(self) -> None:
+        """Replacing a live browser must not cost the other store's job a cooldown."""
+        for phase in ("goto", "wait"):
+            with self.subTest(phase):
+                shared = CrashableContext()
+                sibling_page = CrashablePage(shared, None)
+                navigating, replaced = asyncio.Event(), asyncio.Event()
+
+                async def goto(*args: Any, **kwargs: Any) -> None:
+                    navigating.set()
+                    await replaced.wait()
+                    sibling_page.selector_error = True
+                    if phase == "goto":
+                        raise RuntimeError("Target page, context or browser has been closed")
+
+                sibling_page.goto = goto  # type: ignore[method-assign]
+                shared.new_page = AsyncMock(  # type: ignore[method-assign]
+                    side_effect=[sibling_page, RuntimeError("Cannot open a page")]
+                )
+                fetcher = self._fetcher(shared, CrashableContext())
+                sibling, other = FetcherDummyMotor(), FetcherDummyMotor()
+                sibling.FETCH_TIMEOUT_SECONDS = 1
+
+                task = asyncio.create_task(fetcher.fetch(sibling, None, "https://a.test"))
+                await navigating.wait()
+                self.assertIsNotNone(await fetcher.fetch(other, None, "https://b.test"))
+                replaced.set()
+
+                self.assertEqual(await task, "<html>ok</html>")
+                self.assertIsNone(sibling.blocked_reason)
+                self.assertEqual(self.launch.await_count, 2)

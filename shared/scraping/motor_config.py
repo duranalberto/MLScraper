@@ -63,6 +63,9 @@ def apply_motor_config(motor: Any) -> None:
     motor.STOP_ON_REPEATED_PAGE = coerce_bool(
         get_setting(motor, "STOP_ON_REPEATED_PAGE", class_config)
     )
+    motor.STORE_PAUSE_AFTER_BLOCKED_JOBS = coerce_int(
+        get_setting(motor, "STORE_PAUSE_AFTER_BLOCKED_JOBS", class_config)
+    )
 
 
 def lookup_class_config(config: dict[str, Any], class_name: str) -> dict[str, Any]:

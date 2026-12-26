@@ -20,14 +20,21 @@ observer notification system, and an HTTP + WebSocket API for the website
    `SettingsResolver.get_schedule_interval` — the system -> store -> job
    override hierarchy described in
    [CONFIGURATION.md](CONFIGURATION.md#scheduling-and-notification-overrides)
-   — so jobs on the same provider can run at different frequencies. A failing
+   — so jobs on the same provider can run at different frequencies. Due jobs
+   start least recently attempted first (restored from `scrape_runs` at
+   startup; ties keep config order). A job under a cooldown is next due when
+   both its interval and the cooldown have passed, and a store pause moves
+   every job of that store. A failing
    job is logged and waits for its own next interval without affecting its
    siblings; the `config/scrapper.yaml` backoff applies only when the provider
    loop itself fails.
-6. Each `Motor` first checks `block_cooldowns` for its store or job and skips
+6. Each `Motor` first checks `block_cooldowns` (the store row, plus its own row
+   when job-scoped) and skips
    the cycle while a cooldown is active. Because the check happens after the
    concurrency slot is acquired, it covers queued sibling jobs and restarts;
-   store-scoped motors also re-check after each page delay. Otherwise the
+   every motor also re-checks the store row after each page delay. A job-scoped
+   motor may create that row (see
+   [OPERATIONS.md](OPERATIONS.md#block-cooldowns)). Otherwise the
    `Motor` fetches pages (`aiohttp` or Playwright `browser`), parses pages
    via its `PageScrapeStrategy`, synchronizes discoveries/updates through
    `ProviderCatalog` (First-Writer-Wins & Compare-And-Swap), reconciles missing

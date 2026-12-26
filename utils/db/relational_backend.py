@@ -823,6 +823,27 @@ class RelationalPersistenceBackend(ABC):
             )
 
     # ------------------------------------------------------------------
+    # Run history
+    # ------------------------------------------------------------------
+
+    def last_run_starts(self, provider: str) -> dict[int, str]:
+        """Return the latest ``scrape_runs.started_at`` of each search of ``provider``."""
+        self.ensure_schema()
+        p = self._dialect.placeholder
+        with self._transaction() as cursor:
+            # Joining through searches lets MySQL use (search_id, started_at).
+            cursor.execute(
+                f"""
+                SELECT s.id AS search_id, MAX(r.started_at) AS last_started_at
+                FROM searches s JOIN scrape_runs r ON r.search_id = s.id
+                WHERE s.provider = {p} GROUP BY s.id
+                """,
+                (normalize_provider_key(provider),),
+            )
+            rows = [_to_dict(row) for row in cursor.fetchall()]
+        return {int(row["search_id"]): str(row["last_started_at"]) for row in rows}
+
+    # ------------------------------------------------------------------
     # Block cooldowns
     # ------------------------------------------------------------------
 

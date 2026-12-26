@@ -275,13 +275,13 @@ class MotorScrapeIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
 
 class MotorUtilityTests(unittest.IsolatedAsyncioTestCase):
-    async def test_mark_blocked_sets_deadline_inside_running_loop(self) -> None:
+    async def test_mark_blocked_sets_deadline(self) -> None:
         motor = make_motor([])
 
         motor.mark_blocked("blocked", cooldown=10)
 
         self.assertEqual(motor.blocked_reason, "blocked")
-        self.assertGreater(motor.blocked_until, asyncio.get_running_loop().time())
+        self.assertAlmostEqual(motor.blocked_until, time.time() + 10, delta=5)
 
     async def test_retry_after_delay_caps_and_defaults_values(self) -> None:
         motor = make_motor([])
@@ -844,3 +844,206 @@ class MotorRepeatedPageEdgeTests(SharedBackendTestCase):
         await motor.scrape(caller=caller, silent=True)
 
         self.assertTrue(caller.await_args_list[0].kwargs["element"]["is_initial_scrape"])
+
+
+class MotorStorePauseTests(SharedBackendTestCase):
+    """Job-scope cooldowns plus the store pause held in the ``search_id`` 0 row."""
+
+    PAGE_2 = "https://example.test/page-2"
+
+    def job(self, name: str, pages: list[Any], *, threshold: int = 2) -> ScriptedMotor:
+        motor = self.make(name, pages, scope="job")
+        motor.STORE_PAUSE_AFTER_BLOCKED_JOBS = threshold
+        return motor
+
+    def expire(self, motor: ScriptedMotor | None = None) -> None:
+        """Expire every row, and ``motor``'s in-memory wait."""
+        self.backend._conn.execute("UPDATE block_cooldowns SET blocked_until_epoch = 1")
+        if motor is not None:
+            motor.blocked_until = 0.0
+
+    async def test_two_newly_blocked_jobs_pause_the_store(self) -> None:
+        first = self.job("first", [captcha_page()])
+        second = self.job("second", [captcha_page()])
+        third = self.job("third", [([item("a")], None)])
+
+        await first.scrape(silent=True)
+        self.assertIsNone(self.row())
+        await second.scrape(silent=True)
+        await third.scrape(silent=True)
+
+        store = self.row()
+        self.assertEqual((store.reason, store.consecutive_blocks), ("captcha", 1))
+        self.assertEqual(third.fetched_urls, [])
+        self.assertTrue(third.skipped)
+        self.assertEqual(third.resume_at, store.blocked_until_epoch)
+        self.assertIn(store, second.active_cooldowns)
+
+    async def test_resume_at_is_the_row_expiry_after_a_block_and_a_skip(self) -> None:
+        motor = self.job("first", [captcha_page()])
+
+        await motor.scrape(silent=True)
+        expiry = self.row(motor.search_id).blocked_until_epoch
+        self.assertEqual(motor.resume_at, expiry)
+        self.assertFalse(motor.skipped)
+        attempted_at = motor.last_attempt_at
+        self.assertTrue(attempted_at)
+
+        for blocked_until in (motor.blocked_until, 0.0):
+            with self.subTest(blocked_until=blocked_until):
+                motor.blocked_until = blocked_until
+                await motor.scrape(silent=True)
+
+                self.assertTrue(motor.skipped)
+                self.assertEqual(motor.resume_at, expiry)
+                self.assertEqual(motor.last_attempt_at, attempted_at)
+                self.assertEqual(motor.blocked_reason, "captcha")
+
+    async def test_refusal_in_flight_during_a_pause_does_not_count_towards_the_next(self) -> None:
+        first = self.job("first", [captcha_page()])
+        second = self.job("second", [captcha_page()])
+        late = self.job("late", [captcha_page()])
+
+        async def fetch_while_the_store_is_paused(session, url, retries=3):
+            await first.scrape(silent=True)
+            await second.scrape(silent=True)
+            return "<html></html>"
+
+        late._fetch = fetch_while_the_store_is_paused  # type: ignore[method-assign]
+        await late.scrape(silent=True)
+
+        store = self.row()
+        self.assertEqual(store.consecutive_blocks, 1)
+        self.assertEqual(late.catalog.blocked_streak, set())
+        self.assertIn(store, late.active_cooldowns)
+        self.expire()
+        await self.job("other", [captcha_page()]).scrape(silent=True)
+        self.assertEqual(self.row().consecutive_blocks, 1)
+
+    async def test_one_job_blocked_repeatedly_does_not_pause_the_store(self) -> None:
+        motor = self.job("first", [captcha_page(), captcha_page()])
+
+        await motor.scrape(silent=True)
+        self.expire(motor)
+        await motor.scrape(silent=True)
+
+        self.assertEqual(self.row(motor.search_id).consecutive_blocks, 2)
+        self.assertIsNone(self.row())
+
+    async def test_a_served_job_between_two_blocks_prevents_the_pause(self) -> None:
+        await self.job("first", [captcha_page()]).scrape(silent=True)
+        await self.job("ok", [([item("a")], None)]).scrape(silent=True)
+        await self.job("second", [captcha_page()]).scrape(silent=True)
+
+        self.assertIsNone(self.row())
+
+    async def test_timeouts_do_not_pause_the_store(self) -> None:
+        for name in ("first", "second"):
+            motor = self.job(name, [])
+
+            async def timeout(session, url, retries=3, motor=motor):
+                motor.mark_blocked("browser_timeout", 1800)
+                return None
+
+            motor._fetch = timeout  # type: ignore[method-assign]
+            await motor.scrape(silent=True)
+            self.assertEqual(motor.resume_at, motor.blocked_until)
+            self.assertGreater(motor.resume_at, time.time() + 1700)
+
+        self.assertIsNone(self.row())
+
+    async def test_threshold_zero_never_pauses_the_store(self) -> None:
+        for name in ("first", "second", "third"):
+            await self.job(name, [captcha_page()], threshold=0).scrape(silent=True)
+
+        self.assertIsNone(self.row())
+
+    async def test_known_bad_jobs_without_a_store_row_do_not_pause_the_store(self) -> None:
+        motors = [self.job(name, [captcha_page()]) for name in ("first", "second")]
+        for motor in motors:
+            self.seed(age=4000, search_id=motor.search_id)
+
+        for motor in motors:
+            await motor.scrape(silent=True)
+
+        self.assertEqual([self.row(motor.search_id).consecutive_blocks for motor in motors], [2, 2])
+        self.assertIsNone(self.row())
+
+    async def test_nothing_served_since_the_pause_starts_a_longer_second_episode(self) -> None:
+        motors = [self.job(name, [captcha_page(), captcha_page()]) for name in ("first", "second")]
+        for motor in motors:
+            await motor.scrape(silent=True)
+        self.expire()
+        before = time.time()
+
+        for motor in motors:
+            motor.blocked_until = 0.0
+            await motor.scrape(silent=True)
+
+        store = self.row()
+        self.assertEqual(store.consecutive_blocks, 2)
+        self.assertGreaterEqual(store.blocked_until_epoch, before + 3600)
+
+    async def test_store_row_stops_a_job_scope_motor_before_it_starts(self) -> None:
+        self.seed()
+        motor = self.job("first", [([item("a")], None)])
+
+        await motor.scrape(silent=True)
+
+        self.assertEqual(motor.fetched_urls, [])
+        self.assertEqual(self.runs(), [])
+        self.assertEqual(motor.blocked_reason, "captcha")
+
+    async def test_store_row_stops_a_job_scope_motor_between_pages(self) -> None:
+        motor = self.job("first", [([item("a")], self.PAGE_2)])
+        motor.active.add(Article("unseen", "Unseen", 1.0))
+
+        async def store_pauses() -> None:
+            self.seed()
+
+        motor._sleep_before_next_page = store_pauses  # type: ignore[method-assign]
+
+        await motor.scrape(silent=True)
+
+        self.assertEqual(len(motor.fetched_urls), 1)
+        self.assertEqual(self.runs(), [("incomplete", "store_cooldown")])
+        self.assertEqual(len(motor.on_hold), 0)
+        self.assertEqual(motor.resume_at, self.row().blocked_until_epoch)
+
+    async def test_served_run_clears_the_expired_job_and_store_rows(self) -> None:
+        for name, pages, outcome in (
+            ("complete", [([item("a")], None)], ("ok", None)),
+            (
+                "repeated page",
+                [([item("a")], self.PAGE_2), ([item("a")], None)],
+                ("incomplete", "repeated_page"),
+            ),
+        ):
+            with self.subTest(name):
+                motor = self.job(name, pages)
+                motor.STOP_ON_REPEATED_PAGE = True
+                self.seed(age=4000)
+                self.seed(age=4000, search_id=motor.search_id)
+
+                await motor.scrape(silent=True)
+
+                self.assertEqual(self.runs()[-1], outcome)
+                self.assertIsNone(self.row())
+                self.assertIsNone(self.row(motor.search_id))
+
+    async def test_run_that_started_before_new_blocks_keeps_both_rows(self) -> None:
+        motor = self.job("first", [([item("a")], None)])
+        self.seed(age=4000)
+        self.seed(age=4000, search_id=motor.search_id)
+
+        async def fetch_while_blocked(session, url, retries=3):
+            self.seed()
+            self.seed(search_id=motor.search_id)
+            return "<html></html>"
+
+        motor._fetch = fetch_while_blocked  # type: ignore[method-assign]
+
+        await motor.scrape(silent=True)
+
+        self.assertEqual(self.row().consecutive_blocks, 2)
+        self.assertEqual(self.row(motor.search_id).consecutive_blocks, 2)

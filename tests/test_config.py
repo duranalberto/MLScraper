@@ -92,6 +92,7 @@ class MotorConfigTests(unittest.TestCase):
                 "BLOCK_COOLDOWN_SCOPE": " JOB ",
                 "BLOCK_COOLDOWN_MAX_SECONDS": "7200",
                 "STOP_ON_REPEATED_PAGE": True,
+                "STORE_PAUSE_AFTER_BLOCKED_JOBS": "3",
             }
         }
         motor = SimpleNamespace()
@@ -107,6 +108,16 @@ class MotorConfigTests(unittest.TestCase):
         self.assertEqual(motor.BLOCK_COOLDOWN_SCOPE, "job")
         self.assertEqual(motor.BLOCK_COOLDOWN_MAX_SECONDS, 7200)
         self.assertIs(motor.STOP_ON_REPEATED_PAGE, True)
+        self.assertEqual(motor.STORE_PAUSE_AFTER_BLOCKED_JOBS, 3)
+
+    def test_shipped_store_pause_is_enabled_only_for_palacio(self) -> None:
+        config = motor_config.load_motor_config()
+        expected = {"Amazon": 0, "MercadoLibre": 0, "Liverpool": 0, "PalacioDeHierro": 2}
+
+        for class_name, threshold in expected.items():
+            with self.subTest(provider=class_name):
+                merged = motor_config.lookup_class_config(config, class_name)
+                self.assertEqual(merged["STORE_PAUSE_AFTER_BLOCKED_JOBS"], threshold)
 
     def test_cooldown_scope_rejects_unknown_values(self) -> None:
         for value in ("provider", "", None, 0):

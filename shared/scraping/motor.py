@@ -56,6 +56,7 @@ class Motor(ABC):
     BLOCK_COOLDOWN_SCOPE: str | None = None
     BLOCK_COOLDOWN_MAX_SECONDS: int | None = None
     STOP_ON_REPEATED_PAGE: bool | None = None
+    STORE_PAUSE_AFTER_BLOCKED_JOBS: int | None = None
     HOLD_MISS_THRESHOLD: int = 3
 
     def __init__(
@@ -81,6 +82,11 @@ class Motor(ABC):
         self.debug = debug
         self.blocked_until: float = 0.0
         self.blocked_reason: str | None = None
+        # Start of the last run that was not skipped; the scheduler orders by it.
+        self.last_attempt_at: str = ""
+        self.skipped: bool = False
+        # Unexpired cooldown rows that apply to this job.
+        self.active_cooldowns: list[BlockCooldownRecord] = []
         self._pending_block: tuple[str, float] | None = None
         self._scrape_incomplete: bool = False
         self._last_page_fetched_epoch: float | None = None
@@ -158,7 +164,6 @@ class Motor(ABC):
     ) -> None:
         results: List[Article] = []
         current_url: Optional[str] = self.url
-        loop = asyncio.get_running_loop()
         self._scrape_incomplete = False
         self._cycle_pages_fetched = 0
         self._cycle_new_count = 0
@@ -168,28 +173,28 @@ class Motor(ABC):
         cycle_started_at = str(datetime_lib.now())
         cycle_start_clock = time.time()
 
-        if self.blocked_until > loop.time():
-            if self.debug:
-                logger.warning(
-                    "Skipping '%s' until %s after a temporary block.",
-                    self.job_id,
-                    self.blocked_until,
-                )
+        self.skipped = False
+        if self.blocked_until > time.time():
+            self.skipped = True
             return
         self.blocked_reason = None
         self._pending_block = None
+        self.active_cooldowns = []
 
-        cooldown = await self._load_cooldown()
-        if cooldown is not None and cooldown.blocked_until_epoch > cycle_start_clock:
-            self.blocked_reason = cooldown.reason
-            if self.debug:
-                logger.warning(
-                    "Skipping '%s' during a persisted cooldown (%s).",
-                    self.job_id,
-                    cooldown.reason,
-                )
+        # A job-scope motor also honours the store row (search_id 0).
+        search_ids = [self.search_id, 0] if self.BLOCK_COOLDOWN_SCOPE == "job" else [0]
+        loaded = [await self._load_cooldown(search_id) for search_id in search_ids]
+        cooldowns = [cooldown for cooldown in loaded if cooldown is not None]
+        self.active_cooldowns = [
+            cooldown for cooldown in cooldowns if cooldown.blocked_until_epoch > cycle_start_clock
+        ]
+        if self.active_cooldowns:
+            latest = max(self.active_cooldowns, key=lambda row: row.blocked_until_epoch)
+            self.blocked_reason = latest.reason
+            self.skipped = True
             return
 
+        self.last_attempt_at = cycle_started_at
         try:
             if caller and self.is_first_run and not silent:
                 logger.info(
@@ -246,8 +251,10 @@ class Motor(ABC):
 
         # A repeated page still means the store served real pages.
         served = not self._scrape_incomplete or self.blocked_reason == "repeated_page"
-        if cooldown is not None and served:
-            await self._clear_cooldown(cycle_start_clock)
+        if served:
+            self.catalog.blocked_streak.clear()
+            for cooldown in cooldowns:
+                await self._clear_cooldown(cooldown.search_id, cycle_start_clock)
 
     def scrape_page(self, body: dict) -> Tuple[List[Any], Optional[str]]:
         """Execute the configured :class:`PageScrapeStrategy` and return ``(items, next_url)``."""
@@ -320,13 +327,13 @@ class Motor(ABC):
         await self._persist_pending_block()
         if next_url:
             await self._sleep_before_next_page()
-            # A sibling job may have been blocked while this one was waiting.
-            if self.BLOCK_COOLDOWN_SCOPE == "store":
-                cooldown = await self._load_cooldown()
-                if cooldown is not None and cooldown.blocked_until_epoch > time.time():
-                    self._scrape_incomplete = True
-                    self.blocked_reason = "store_cooldown"
-                    return None
+            # The store may have been paused while this job was waiting.
+            cooldown = await self._load_cooldown(0)
+            if cooldown is not None and cooldown.blocked_until_epoch > time.time():
+                self._scrape_incomplete = True
+                self.blocked_reason = "store_cooldown"
+                self.active_cooldowns.append(cooldown)
+                return None
         return next_url
 
     async def _scrape_page(
@@ -460,13 +467,9 @@ class Motor(ABC):
 
     async def flush_cycle(self) -> None:
         """Persist the finished scrape cycle and its run record to the database."""
-        try:
-            now_loop = asyncio.get_running_loop().time()
-        except RuntimeError:
-            now_loop = 0.0
         cycle_status = (
             "blocked"
-            if self.blocked_reason and self.blocked_until > now_loop
+            if self.blocked_reason and self.blocked_until > time.time()
             else ("incomplete" if self._scrape_incomplete else "ok")
         )
         started_at = getattr(self, "_last_cycle_started_at", str(datetime_lib.now()))
@@ -554,22 +557,25 @@ class Motor(ABC):
         if cooldown and cooldown > 0:
             if persist:
                 self._pending_block = (reason, float(cooldown))
-            try:
-                loop = asyncio.get_running_loop()
-            except RuntimeError:
-                return
-            self.blocked_until = loop.time() + float(cooldown)
+            self.blocked_until = time.time() + float(cooldown)
+
+    @property
+    def resume_at(self) -> float:
+        """Epoch time before which this job would only be skipped (0 if not paused)."""
+        return max(
+            [self.blocked_until, *(row.blocked_until_epoch for row in self.active_cooldowns)]
+        )
 
     @property
     def _cooldown_search_id(self) -> int:
         return self.search_id if self.BLOCK_COOLDOWN_SCOPE == "job" else 0
 
-    async def _load_cooldown(self) -> BlockCooldownRecord | None:
+    async def _load_cooldown(self, search_id: int) -> BlockCooldownRecord | None:
         try:
             return await run_db_async(
                 self.catalog.backend.get_block_cooldown,
                 self.provider_key,
-                self._cooldown_search_id,
+                search_id,
             )
         except Exception:
             logger.warning(
@@ -583,26 +589,56 @@ class Motor(ABC):
             return
         reason, base_seconds = pending
         try:
-            await run_db_async(
-                self.catalog.backend.record_block,
-                provider=self.provider_key,
-                search_id=self._cooldown_search_id,
-                reason=reason,
-                base_seconds=base_seconds,
-                max_seconds=self.BLOCK_COOLDOWN_MAX_SECONDS,
-                now=time.time(),
-            )
+            record = await self._record_block(self._cooldown_search_id, reason, base_seconds)
+            self.active_cooldowns.append(record)
+            await self._maybe_pause_store(record, reason, base_seconds)
         except Exception:
             logger.warning(
                 "Could not persist the block cooldown for '%s'.", self.job_id, exc_info=True
             )
 
-    async def _clear_cooldown(self, run_started_epoch: float) -> None:
+    async def _record_block(
+        self, search_id: int, reason: str, base_seconds: float
+    ) -> BlockCooldownRecord:
+        return await run_db_async(
+            self.catalog.backend.record_block,
+            provider=self.provider_key,
+            search_id=search_id,
+            reason=reason,
+            base_seconds=base_seconds,
+            max_seconds=self.BLOCK_COOLDOWN_MAX_SECONDS,
+            now=time.time(),
+        )
+
+    async def _maybe_pause_store(
+        self, record: BlockCooldownRecord, reason: str, base_seconds: float
+    ) -> None:
+        """Pause the whole store once enough different jobs are refused in a row."""
+        threshold = self.STORE_PAUSE_AFTER_BLOCKED_JOBS
+        if not threshold or record.search_id == 0:
+            return
+        store = await self._load_cooldown(0)
+        if store is not None and store.blocked_until_epoch > time.time():
+            # This request was already in flight when the pause began.
+            self.active_cooldowns.append(store)
+            return
+        # A job already known to be refused only counts while nothing has been
+        # served since the last store pause (its row is still there).
+        if record.consecutive_blocks > 1 and store is None:
+            return
+        streak = self.catalog.blocked_streak
+        streak.add(self.search_id)
+        if len(streak) >= threshold:
+            streak.clear()
+            store = await self._record_block(0, reason, base_seconds)
+            self.active_cooldowns.append(store)
+
+    async def _clear_cooldown(self, search_id: int, run_started_epoch: float) -> None:
         try:
             await run_db_async(
                 self.catalog.backend.clear_block_cooldown,
                 self.provider_key,
-                self._cooldown_search_id,
+                search_id,
                 run_started_epoch=run_started_epoch,
             )
         except Exception:

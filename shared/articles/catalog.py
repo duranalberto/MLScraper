@@ -59,6 +59,8 @@ class ProviderCatalog:
         self.search_records_by_id: dict[int, SearchRecord] = {}
         self.search_memberships: dict[str, dict[int, SearchArticleState]] = {}
         self.locks = ArticleLockRegistry()
+        # Jobs newly refused since the store last served one (see Motor).
+        self.blocked_streak: set[int] = set()
         self._catalog_lock = threading.RLock()
         self._hydrated = False
 

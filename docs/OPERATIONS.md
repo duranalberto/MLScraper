@@ -73,6 +73,10 @@ During startup it returns `503` until the scraper leaves the `starting` state.
 - Browser startup error: rebuild the `workspace` image
   (`docker compose up -d --build`) so Playwright Chromium matches the installed
   package.
+- `Chromium is no longer running` or `Browser crashed while fetching` in the log:
+  the shared browser died and was relaunched. The interrupted fetch is retried
+  once and no restart is needed.
+  If it repeats, check the `workspace` memory limit in `compose.yaml`.
 - `browser_timeout`: increase `FETCH_TIMEOUT_SECONDS` or adjust
   `BROWSER_WAIT_SELECTOR`.
 - `browser_blocked`: review provider block selectors and backoff settings.
@@ -104,14 +108,34 @@ escalation.
 Timeouts, navigation or startup errors, empty content and empty result pages are
 not persisted: their wait is per job and held in memory.
 
-To clear a cooldown by hand (here the whole Amazon store):
+A paused job is not looked at again until its wait ends. Each pause logs one
+warning per store, with the reasons, the number of jobs and the time (in the
+process timezone) from which they resume. During a store pause `/health` can
+show fewer blocked jobs than this line, because jobs that were not due keep
+their previous state:
 
-```sql
-DELETE FROM block_cooldowns WHERE provider = 'az';
+```text
+Provider 'az': 12 job(s) paused (amazon_bot_challenge), resuming from 2026-12-26 14:32 UTC.
 ```
 
-A job that was blocked in the running process also keeps an in-memory wait of
-one base step, which ends by itself or on restart.
+### Palacio Store Pause
+
+Palacio cooldowns are per job, but two jobs refused in a row, with no job served
+in between, also pause the whole store through the `search_id` 0 row
+(`STORE_PAUSE_AFTER_BLOCKED_JOBS`). A job that was refused before only counts
+while that row still exists, so known-bad searches do not keep pausing the
+store. The pause doubles per episode like any cooldown. The row is removed by
+the first served run of any job that started after the pause expired.
+
+### Clearing by Hand
+
+The running app holds each old expiry in memory, so deleting rows alone has no
+effect until that time. Stop the app, delete the rows, then start it. For all of
+Palacio, this removes job and store rows together:
+
+```sql
+DELETE FROM block_cooldowns WHERE provider = 'ph';
+```
 
 ## Data Safety
 

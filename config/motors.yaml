@@ -15,6 +15,9 @@ defaults:
   BLOCK_COOLDOWN_SCOPE: store
   BLOCK_COOLDOWN_MAX_SECONDS: 21600
   STOP_ON_REPEATED_PAGE: false
+  # With "job" scope, pause the whole store after this many different jobs are
+  # newly refused in a row. 0 disables it; use 2 or more.
+  STORE_PAUSE_AFTER_BLOCKED_JOBS: 0
 
 Amazon:
   PAGE_DELAY_RANGE: [4.0, 9.0]
@@ -40,12 +43,13 @@ Liverpool:
 
 PalacioDeHierro:
   BLOCKED_BACKOFF_SECONDS: 3600
-  CONCURRENCY_LIMIT: 2
+  CONCURRENCY_LIMIT: 1
   FETCH_STRATEGY: browser
   FETCH_TIMEOUT_SECONDS: 30
   BROWSER_WAIT_SELECTOR: "div[data-cnstrc-item-section='Products']"
   BLOCK_COOLDOWN_SCOPE: job
   STOP_ON_REPEATED_PAGE: true
+  STORE_PAUSE_AFTER_BLOCKED_JOBS: 2
   # Do not match "/cdn-cgi/challenge-platform/": it also appears on normal pages.
   BROWSER_BLOCK_SELECTORS:
     - "url*=__cf_chl_"

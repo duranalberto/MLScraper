@@ -317,6 +317,10 @@ class PersistenceBackend(Protocol):
         """Upsert a resolved URL segment into ``provider_url_cache``."""
         ...
 
+    def last_run_starts(self, provider: str) -> dict[int, str]:
+        """Return ``{search_id: latest run started_at}`` for one provider's searches."""
+        ...
+
     def get_block_cooldown(self, provider: str, search_id: int) -> BlockCooldownRecord | None:
         """Return the cooldown row for ``(provider, search_id)``, expired or not."""
         ...

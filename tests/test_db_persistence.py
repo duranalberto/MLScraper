@@ -737,6 +737,68 @@ class BlockCooldownPersistenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(statements[2].startswith("UPDATE block_cooldowns"))
 
 
+class LastRunStartsTests(unittest.TestCase):
+    """``last_run_starts``: the latest run start per search of one provider."""
+
+    def setUp(self) -> None:
+        self.backend = SQLitePersistenceBackend(":memory:")
+        self.addCleanup(self.backend.close)
+        self.backend.ensure_schema()
+
+    def _search(self, provider: str, name: str) -> int:
+        return self.backend.upsert_search(
+            provider=provider, job_id=name, storage_path=f"{provider}/{name}.json"
+        ).id
+
+    def _run(self, search_id: int, provider: str, started_at: str) -> None:
+        self.backend._conn.execute(
+            "INSERT INTO scrape_runs (search_id, provider, started_at, finished_at, status) "
+            "VALUES (?, ?, ?, ?, 'ok')",
+            (search_id, provider, started_at, started_at),
+        )
+
+    def test_returns_the_latest_run_per_search_and_isolates_providers(self) -> None:
+        first, second = self._search("az", "first"), self._search("az", "second")
+        self._search("az", "never")
+        other = self._search("lv", "other")
+        self._run(first, "az", "2026-01-02 10:00:00")
+        self._run(first, "az", "2026-01-01 10:00:00")
+        self._run(second, "az", "2026-01-03 10:00:00")
+        self._run(other, "lv", "2026-01-04 10:00:00")
+
+        self.assertEqual(
+            self.backend.last_run_starts("amazon"),
+            {first: "2026-01-02 10:00:00", second: "2026-01-03 10:00:00"},
+        )
+
+    def test_no_runs_is_an_empty_mapping(self) -> None:
+        self._search("az", "never")
+
+        self.assertEqual(self.backend.last_run_starts("az"), {})
+
+    def test_mysql_query_joins_through_searches(self) -> None:
+        cursor = MagicMock()
+        cursor.fetchall.return_value = [{"search_id": 3, "last_started_at": "2026-01-01"}]
+        conn = MagicMock()
+        conn.cursor.return_value.__enter__.return_value = cursor
+        backend = MySQLPersistenceBackend(DatabaseConfig(backend="mysql"))
+        backend._schema_ensured = True
+
+        with patch.object(backend, "_connect", return_value=conn):
+            starts = backend.last_run_starts("amazon")
+
+        self.assertEqual(starts, {3: "2026-01-01"})
+        cursor.execute.assert_called_once()
+        sql, params = cursor.execute.call_args.args
+        self.assertEqual(
+            " ".join(sql.split()),
+            "SELECT s.id AS search_id, MAX(r.started_at) AS last_started_at "
+            "FROM searches s JOIN scrape_runs r ON r.search_id = s.id "
+            "WHERE s.provider = %s GROUP BY s.id",
+        )
+        self.assertEqual(params, ("az",))
+
+
 class CasUpdateArticlePriceToleranceTests(unittest.TestCase):
     """``cas_update_article`` (shared in ``RelationalPersistenceBackend``) treats a price
     change smaller than 0.0001 as unchanged, identically for every backend."""

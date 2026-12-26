@@ -37,7 +37,9 @@ that disappear from them stay `active`.
 ## Block Cooldown Scope
 
 Palacio uses `BLOCK_COOLDOWN_SCOPE: job`, so a Cloudflare challenge pauses only
-the blocked job while the other Palacio jobs keep running. See
+the blocked job while the other Palacio jobs keep running. The exception: when
+two newly blocked jobs are refused in a row, the whole store is paused
+(`STORE_PAUSE_AFTER_BLOCKED_JOBS: 2`). See
 [OPERATIONS.md](OPERATIONS.md#block-cooldowns).
 
 ## Job Examples

@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 from collections import Counter
 import logging
-from time import gmtime, strftime, time
+from time import gmtime, localtime, strftime, time
 from typing import Any, Sequence
 
 from scraper.api.websocket import JobStreamHub, get_job_stream_hub
@@ -19,6 +19,7 @@ from scraper.runtime.notifications import NotificationDispatcher, NotificationOb
 from shared.scraping.fetchers import close_fetchers
 from shared.scraping.motor import Motor
 from shared.settings.resolver import SettingsResolver, get_settings_resolver
+from utils.db import get_persistence_backend, run_db_async
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -123,6 +124,7 @@ class Scrapper:
         (system -> store -> job override hierarchy), so jobs within the same
         provider/store can run at different frequencies.
         """
+        await self._load_run_history(provider, motors)
         backoff = self.runtime_config.backoff_initial
 
         while True:
@@ -156,6 +158,19 @@ class Scrapper:
 
             await asyncio.sleep(self._tick_seconds)
 
+    async def _load_run_history(self, provider: str, motors: list[Motor]) -> None:
+        """Restore each motor's last attempt time so run order survives a restart."""
+        try:
+            starts = await run_db_async(get_persistence_backend().last_run_starts, provider)
+            for motor in motors:
+                motor.last_attempt_at = starts.get(motor.search_id, "")
+        except Exception:
+            logger.warning(
+                "Could not load run history for '%s'; using config order.",
+                provider,
+                exc_info=True,
+            )
+
     async def _run_due_motors(self, provider: str, due_motors: list[Motor]) -> None:
         start_time = time()
         started_at = self._utc_timestamp()
@@ -169,14 +184,17 @@ class Scrapper:
         )
         self._refresh_health()
 
-        await asyncio.gather(*(self._limiter.run(motor, self._broadcast) for motor in due_motors))
+        # Least recently attempted first; the sort is stable and the semaphore FIFO.
+        ordered = sorted(due_motors, key=lambda motor: getattr(motor, "last_attempt_at", ""))
+        await asyncio.gather(*(self._limiter.run(motor, self._broadcast) for motor in ordered))
 
         now = time()
         for motor in due_motors:
             interval = self.settings_resolver.get_schedule_interval(
                 motor.provider_key, motor.search_id or None
             )
-            self._next_run_at[id(motor)] = now + interval
+            self._next_run_at[id(motor)] = max(now + interval, getattr(motor, "resume_at", 0.0))
+        self._apply_pauses(provider, due_motors, now)
 
         duration = now - start_time
         finished_at = self._utc_timestamp()
@@ -198,8 +216,38 @@ class Scrapper:
             }
         )
         self._refresh_health()
-        logger.info(
-            "Provider '%s' ran %d due job(s) in %.2fs.", provider, len(due_motors), duration
+        ran = sum(1 for motor in due_motors if not getattr(motor, "skipped", False))
+        if ran:
+            logger.info("Provider '%s' ran %d due job(s) in %.2fs.", provider, ran, duration)
+
+    def _apply_pauses(self, provider: str, due_motors: list[Motor], now: float) -> None:
+        """Hold back every job during a store pause and log what is paused."""
+        paused = [motor for motor in due_motors if getattr(motor, "resume_at", 0.0) > now]
+        if not paused:
+            return
+        reasons = sorted({motor.blocked_reason for motor in paused if motor.blocked_reason})
+        store_until = max(
+            (
+                row.blocked_until_epoch
+                for motor in due_motors
+                for row in getattr(motor, "active_cooldowns", ())
+                if row.search_id == 0
+            ),
+            default=0.0,
+        )
+        if store_until > now:
+            paused = self._motors_by_provider.get(provider, due_motors)
+            for motor in paused:
+                self._next_run_at[id(motor)] = max(
+                    self._next_run_at.get(id(motor), 0.0), store_until
+                )
+        resumes = min(self._next_run_at[id(motor)] for motor in paused)
+        logger.warning(
+            "Provider '%s': %d job(s) paused (%s), resuming from %s.",
+            provider,
+            len(paused),
+            ", ".join(reasons),
+            strftime("%Y-%m-%d %H:%M %Z", localtime(resumes)),
         )
 
     def _refresh_health(self) -> None:

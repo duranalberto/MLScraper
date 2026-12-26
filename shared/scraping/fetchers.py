@@ -6,6 +6,7 @@ import asyncio
 from contextlib import suppress
 import logging
 from typing import Any, Optional, Protocol, runtime_checkable
+from weakref import WeakSet
 
 from aiohttp import ClientError, ClientSession, ClientTimeout
 
@@ -167,13 +168,23 @@ class AioHttpFetcher:
         return None
 
 
+class BrowserCrashedError(RuntimeError):
+    """The shared Chromium process exited during a fetch."""
+
+
 class BrowserFetcher:
-    """Headless Chromium fetcher backed by Playwright for JS-gated providers."""
+    """Headless Chromium fetcher backed by Playwright for JS-gated providers.
+
+    One browser is shared by every job. If its process dies, the next fetch
+    launches a new one, and a fetch interrupted by the crash is retried once.
+    """
 
     _playwright: Any = None
     _browser: Any = None
     _context: Any = None
     _lock = asyncio.Lock()
+    # Contexts replaced while other fetches may still have been using them.
+    _discarded: WeakSet[Any] = WeakSet()
     _poll_interval_seconds = 0.25
 
     async def fetch(
@@ -184,9 +195,34 @@ class BrowserFetcher:
         retries: int = 3,
     ) -> Optional[str]:
         try:
+            return await self._fetch_once(motor, url)
+        except BrowserCrashedError:
+            logger.warning("Browser crashed while fetching %s; retrying once.", url)
+
+        try:
+            return await self._fetch_once(motor, url)
+        except BrowserCrashedError as exc:
+            motor.mark_blocked("browser_navigation_error", motor.BLOCKED_BACKOFF_SECONDS)
+            if motor.debug:
+                logger.warning("Browser fetch failed for %s: %s", url, exc)
+            return None
+
+    async def _fetch_once(self, motor: Any, url: str) -> Optional[str]:
+        """Fetch ``url`` in a new page.
+
+        Raises:
+            BrowserCrashedError: If Chromium died or cannot open pages. Every other
+                failure is recorded on ``motor`` and returned as ``None``.
+        """
+        context = None
+        try:
             context = await self._get_context()
             page = await context.new_page()
         except Exception as exc:
+            if context is not None:
+                # Covers a dead Playwright driver, which still reports a connected browser.
+                await self._discard(context)
+                raise BrowserCrashedError("The browser could not open a page.") from exc
             motor.mark_blocked("browser_startup_error", motor.BLOCKED_BACKOFF_SECONDS)
             if motor.debug:
                 logger.warning("Browser fetch startup failed for %s: %s", url, exc)
@@ -199,6 +235,8 @@ class BrowserFetcher:
                 return None
             return await self._wait_for_page(motor, page)
         except Exception as exc:
+            if self._has_crashed(context):
+                raise BrowserCrashedError("Chromium exited while loading the page.") from exc
             reason = (
                 "browser_timeout"
                 if exc.__class__.__name__ == "TimeoutError"
@@ -211,6 +249,15 @@ class BrowserFetcher:
         finally:
             with suppress(Exception):
                 await page.close()
+
+    def _has_crashed(self, context: Any) -> bool:
+        """Return ``True`` when ``context`` was discarded or its browser process is gone."""
+        if context is None:
+            return False
+        if context in self._discarded:
+            return True
+        browser = getattr(context, "browser", None)
+        return browser is not None and not browser.is_connected()
 
     @staticmethod
     def _is_refused(motor: Any, response: Any, url: str) -> bool:
@@ -236,24 +283,39 @@ class BrowserFetcher:
     async def close(self) -> None:
         """Close the shared Playwright browser context and Chromium process."""
         async with self._lock:
-            context, self._context = self._context, None
-            browser, self._browser = self._browser, None
-            playwright, self._playwright = self._playwright, None
+            await self._dispose()
 
-            if context is not None:
-                with suppress(Exception):
-                    await context.close()
-            if browser is not None:
-                with suppress(Exception):
-                    await browser.close()
-            if playwright is not None:
-                with suppress(Exception):
-                    await playwright.stop()
+    async def _discard(self, context: Any) -> None:
+        """Drop ``context`` unless another fetch has already replaced it."""
+        async with self._lock:
+            if self._context is context:
+                self._discarded.add(context)
+                await self._dispose()
+
+    async def _dispose(self) -> None:
+        """Release the browser handles; the caller must hold ``_lock``."""
+        context, self._context = self._context, None
+        browser, self._browser = self._browser, None
+        playwright, self._playwright = self._playwright, None
+
+        if context is not None:
+            with suppress(Exception):
+                await context.close()
+        if browser is not None:
+            with suppress(Exception):
+                await browser.close()
+        if playwright is not None:
+            with suppress(Exception):
+                await playwright.stop()
 
     async def _get_context(self) -> Any:
         async with self._lock:
-            if self._context is not None:
+            if self._context is not None and not self._has_crashed(self._context):
                 return self._context
+            if self._context is not None:
+                logger.warning("Chromium is no longer running; launching a new browser.")
+            # Also releases handles left behind by a launch that failed halfway.
+            await self._dispose()
 
             from playwright.async_api import async_playwright
 
@@ -292,6 +354,9 @@ class BrowserFetcher:
         wait_selector = motor.BROWSER_WAIT_SELECTOR
 
         while asyncio.get_running_loop().time() < deadline:
+            # Selector checks swallow errors, so a crash would look like a timeout.
+            if self._has_crashed(getattr(page, "context", None)):
+                raise BrowserCrashedError("Chromium exited while waiting for the page.")
             if await self._is_blocked(page, motor.BROWSER_BLOCK_SELECTORS):
                 motor.mark_blocked("browser_blocked", motor.BLOCKED_BACKOFF_SECONDS, persist=True)
                 if motor.debug:

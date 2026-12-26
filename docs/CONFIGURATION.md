@@ -98,6 +98,13 @@ Important keys:
   identifier. The run is recorded as `incomplete` with `repeated_page`, so
   missing items are not reconciled. Default `false`; Palacio de Hierro uses
   `true`.
+- `STORE_PAUSE_AFTER_BLOCKED_JOBS`: with `BLOCK_COOLDOWN_SCOPE: job`, pause
+  the whole store once this many different jobs are refused without any job
+  being served in between. A job that was already refused before only counts
+  while nothing has been served since the last store pause. `0` (default)
+  turns it off; use 2 or more, since `1` pauses the store on any first refusal.
+  Palacio de Hierro uses `2`. It has no effect with scope `store`. See
+  [OPERATIONS.md](OPERATIONS.md#block-cooldowns).
 - `CONCURRENCY_LIMIT`: provider-level concurrent job limit.
 - `FETCH_STRATEGY`: `aiohttp` or `browser`.
 - `FETCH_TIMEOUT_SECONDS`: fetch timeout in seconds.
