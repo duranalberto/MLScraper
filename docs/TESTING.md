@@ -1,8 +1,9 @@
 # Testing
 
 MLScraper uses the standard library `unittest` runner. Tests are offline by
-default and use a throwaway in-memory SQLite backend rather than a real
-MySQL server or any file storage.
+default: `tests/__init__.py` pins persistence to a throwaway in-memory SQLite
+database, overriding the Dev Container's `DB_*` settings, so the suite never
+reaches the real MariaDB database. `tests/test_isolation.py` guards this.
 
 Run the suite:
 
@@ -20,6 +21,7 @@ black --check .
 
 ## Test Library Layout
 
+- `tests/test_isolation.py` verifies that the persistence fallback stays in memory.
 - `tests/test_articles.py` covers `Article`, history, status history, streams,
   and lifecycle transitions.
 - `tests/test_config.py` covers runtime and motor configuration parsing,
