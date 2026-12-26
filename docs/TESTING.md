@@ -41,6 +41,10 @@ black --check .
   payloads.
 - `tests/test_notifications.py` covers notification routing, price parsing, and
   price-drop threshold behavior.
+- `tests/test_check_times.py` covers check-time calculation and the scheduler:
+  restarts, retries, store pauses and clock changes.
+- `tests/test_check_times_simulation.py` and `tests/test_cooldown_simulation.py`
+  run the real scheduler over several simulated days.
 - `tests/test_db_persistence.py` covers the relational persistence contract:
   Compare-And-Swap semantics, cross-search Identity Map rules, and the MySQL
   backend's SQL.

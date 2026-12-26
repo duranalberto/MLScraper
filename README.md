@@ -30,7 +30,8 @@ docker compose up -d
 docker compose exec workspace python app.py
 ```
 
-Starting the app also starts scraping, and sends Telegram messages when
+Starting the app also starts the scraper, which runs the jobs that are due and
+sends Telegram messages when
 `config/telegram.yaml` is configured. It listens on port `8000` by default
 (configurable via `HOST` and `PORT`) and serves:
 
@@ -61,9 +62,10 @@ Runtime configuration lives in `config/`:
 - `config/jobs.yaml` defines the scraping jobs to run
   (`config/jobs.yaml.example` is a safe starting template).
 - `config/motors.yaml` defines provider fetch, delay, backoff, and concurrency policy.
-- `config/scheduling.yaml` defines how often each store's jobs run by default.
+- `config/scheduling.yaml` defines when each store's jobs run by default (daily
+  check times or an interval).
 - `config/notifications.yaml` defines the default notification rules.
-- `config/scrapper.yaml` defines scheduler-level backoff values.
+- `config/scrapper.yaml` defines scheduler-level backoff and retry values.
 - `config/telegram.yaml.example` is the template for optional Telegram credentials.
 
 Scheduling and notification defaults can be overridden per store and per job

@@ -107,6 +107,16 @@ describe('Home', () => {
     expect(await screen.findByText('No stores configured')).toBeInTheDocument()
   })
 
+  it('shows check times instead of an interval when the store has them', async () => {
+    const ph = { ...STORES[3], check_times: ['10:30', '20:30'], check_timezone: 'America/Mexico_City' }
+    server.use(http.get('http://localhost/api/stores', () => HttpResponse.json([ph])))
+
+    renderHome()
+
+    expect(await screen.findByText('at 10:30, 20:30 (Mexico City time)')).toBeInTheDocument()
+    expect(screen.queryByText(/^every /)).not.toBeInTheDocument()
+  })
+
   it('shows an error empty state when the request fails', async () => {
     server.use(
       http.get('http://localhost/api/stores', () =>

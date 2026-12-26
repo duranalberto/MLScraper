@@ -23,6 +23,7 @@ from scraper.runtime.config import RuntimeConfig
 from scraper.runtime.notifications import NotificationDispatcher
 from scraper.runtime.orchestrator import Scrapper
 from shared.articles.catalog import reset_provider_catalogs
+from shared.config.scheduling import SchedulingDefaults
 from shared.scraping.motor import Motor
 from shared.settings.resolver import SettingsResolver
 from tests.test_motor_flow import ScriptedMotor, SharedBackendTestCase, captcha_page, item
@@ -94,7 +95,13 @@ class Simulation:
             notifier=NotificationDispatcher(orchestrator_module.logger),
             motors=self.motors,
             runtime_config=RuntimeConfig(backoff_initial=1, backoff_max=1),
-            settings_resolver=SettingsResolver(backend=backend),
+            settings_resolver=SettingsResolver(
+                backend=backend,
+                scheduling_defaults=SchedulingDefaults(
+                    default_interval_seconds=400,
+                    store_interval_seconds={"az": 600, "ph": 400},
+                ),
+            ),
         )
         self.logger = MagicMock()
 
@@ -107,6 +114,7 @@ class Simulation:
 
     def _fake(self, motor: Motor) -> None:
         motor.PAGE_DELAY_RANGE = (0.0, 0.0)
+        motor.JOB_DELAY_RANGE = (0, 0)
         original_scrape_page = motor.scrape_page
 
         async def fetch(session: Any, url: str, retries: int = 3) -> str | None:
@@ -399,7 +407,15 @@ class SchedulerEdgeTests(SharedBackendTestCase):
             motor.CONCURRENCY_LIMIT = 2
         self.hold_until_both_in_flight(motors)
 
-        with self.quiet() as (log, _):
+        async def in_order(fn: Any, *args: Any, **kwargs: Any) -> Any:
+            return fn(*args, **kwargs)
+
+        # On worker threads, the first job may free its slot before the second
+        # block is saved, and a third job then legitimately starts.
+        with (
+            patch("shared.scraping.motor.run_db_async", in_order),
+            self.quiet() as (log, _),
+        ):
             await self.cycle(self.scrapper(motors), motors)
 
         self.assertEqual([len(m.fetched_urls) for m in motors], [1, 1, 0, 0])

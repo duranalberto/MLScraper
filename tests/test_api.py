@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import unittest
+from datetime import time
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 
 from app import app
-from shared.settings.resolver import set_settings_resolver
+from shared.config.scheduling import CheckTimes, SchedulingDefaults
+from shared.settings.resolver import SettingsResolver, set_settings_resolver
 from utils.db import SQLitePersistenceBackend, set_persistence_backend
 
 
@@ -223,6 +225,60 @@ class JobsApiTests(ApiTestCase):
         single = items[single_article_id]
         self.assertIsNone(single["previous_price"])
         self.assertIsNone(single["percent_change"])
+
+
+class CheckTimesApiTests(ApiTestCase):
+    FIELDS = ("check_times", "check_timezone")
+    CHECKED = (["10:30", "20:30"], "America/Mexico_City")
+
+    def setUp(self) -> None:
+        super().setUp()
+        times = CheckTimes((time(10, 30), time(20, 30)), "America/Mexico_City")
+        set_settings_resolver(
+            SettingsResolver(
+                backend=self.backend,
+                scheduling_defaults=SchedulingDefaults(
+                    default_interval_seconds=400, store_check_times={"ph": times}
+                ),
+            )
+        )
+        self.search_id = self.backend.upsert_search(
+            provider="ph", job_id="job-1", storage_path="ph/job-1.json"
+        ).id
+
+    def fields(self, body: dict) -> tuple:
+        return tuple(body[name] for name in self.FIELDS)
+
+    def bodies(self) -> list[dict]:
+        """One body from each of the four responses that carry a schedule."""
+        stores = self.client.get("/api/stores").json()
+        return [
+            next(row for row in stores if row["store_key"] == "ph"),
+            self.client.get("/api/stores/ph").json(),
+            self.client.get("/api/stores/ph/jobs").json()[0],
+            self.client.get(f"/api/jobs/{self.search_id}").json(),
+        ]
+
+    def test_check_times_are_reported_without_an_override(self) -> None:
+        for body in self.bodies():
+            self.assertEqual(self.fields(body), self.CHECKED)
+            self.assertEqual(body["resolved_schedule_interval_seconds"], 43200)
+        az = self.client.get("/api/stores/az").json()
+        self.assertEqual(self.fields(az), (None, None))
+
+    def test_check_times_are_null_under_an_override_and_return_when_cleared(self) -> None:
+        url = f"/api/jobs/{self.search_id}/settings"
+
+        body = self.client.patch(url, json={"schedule_interval_seconds": 60}).json()
+        self.assertEqual(self.fields(body), (None, None))
+        self.assertEqual(body["resolved_schedule_interval_seconds"], 60)
+
+        body = self.client.patch(url, json={"schedule_interval_seconds": None}).json()
+        self.assertEqual(self.fields(body), self.CHECKED)
+
+        self.client.patch("/api/stores/ph/settings", json={"schedule_interval_seconds": 900})
+        for body in self.bodies():
+            self.assertEqual(self.fields(body), (None, None))
 
 
 class ArticlesApiTests(ApiTestCase):

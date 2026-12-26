@@ -23,6 +23,7 @@ import { useForm, useWatch, type Resolver } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import clsx from 'clsx'
 import { LiveRegion } from './LiveRegion'
+import { formatCheckTimes } from '../lib/formatCheckTimes'
 import type { JobDetailOut, NotificationRuleIn, SettingsIn, StoreDetailOut } from '../api/types'
 import {
   MIN_SCHEDULE_INTERVAL_SECONDS,
@@ -218,7 +219,10 @@ export default function SettingsForm({ scope, initial, onSubmit }: SettingsFormP
         <p id={`${scheduleFieldId}-help`} className="text-xs text-faint">
           Minimum {MIN_SCHEDULE_INTERVAL_SECONDS} seconds (the scheduler ticks every{' '}
           {MIN_SCHEDULE_INTERVAL_SECONDS}s, so a lower value has no effect).
-          {!scheduleOverrideEnabled && ` Currently inherited: ${resolvedSeconds}s effective.`}
+          {!scheduleOverrideEnabled &&
+            (initial.check_times
+              ? ` Currently inherited: checks ${formatCheckTimes(initial.check_times, initial.check_timezone)}. An override replaces them with a fixed interval.`
+              : ` Currently inherited: ${resolvedSeconds}s effective.`)}
         </p>
         {errors.scheduleIntervalSeconds && (
           <p className="text-xs text-danger" role="alert">

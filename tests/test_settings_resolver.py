@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import unittest
+from datetime import time
 
 from shared.config.notifications import NotificationDefaults, NotificationRuleDefault
-from shared.config.scheduling import SchedulingDefaults
+from shared.config.scheduling import CheckTimes, SchedulingDefaults
 from shared.settings.resolver import SettingsResolver
 from utils.db import SQLitePersistenceBackend
 
@@ -73,6 +74,54 @@ class ScheduleResolutionTests(unittest.TestCase):
         self.assertEqual(resolver.get_schedule_interval("az", search.id), 600)
         resolver.invalidate_job(search.id)
         self.assertEqual(resolver.get_schedule_interval("az", search.id), 5)
+
+
+CHECK_TIMES = CheckTimes((time(10, 30), time(20, 30)), "America/Mexico_City")
+
+
+def make_check_time_resolver(backend=None) -> SettingsResolver:
+    return SettingsResolver(
+        backend=backend,
+        scheduling_defaults=SchedulingDefaults(
+            default_interval_seconds=400,
+            store_check_times={"ph": CHECK_TIMES},
+        ),
+        notification_defaults=NotificationDefaults(rules={}),
+    )
+
+
+class CheckTimeResolutionTests(unittest.TestCase):
+    def test_check_times_apply_only_without_an_override(self) -> None:
+        resolver = make_check_time_resolver()
+
+        self.assertEqual(resolver.get_check_times("ph"), CHECK_TIMES)
+        self.assertEqual(resolver.get_schedule_interval("ph"), 43200)
+        self.assertIsNone(resolver.get_check_times("az"))
+        self.assertEqual(resolver.get_schedule_interval("az"), 400)
+
+    def test_job_beats_store_beats_check_times_and_clearing_restores_them(self) -> None:
+        backend = SQLitePersistenceBackend(":memory:")
+        backend.upsert_store("ph", display_name="Palacio")
+        search = backend.upsert_search(provider="ph", job_id="job-1", storage_path="ph/1.json")
+        resolver = make_check_time_resolver(backend)
+        self.assertEqual(resolver.get_check_times("ph", search.id), CHECK_TIMES)
+
+        backend.set_store_schedule("ph", 900)
+        resolver.invalidate_store("ph")
+        self.assertIsNone(resolver.get_check_times("ph", search.id))
+        self.assertEqual(resolver.get_schedule_interval("ph", search.id), 900)
+
+        backend.set_job_schedule(search.id, 60)
+        resolver.invalidate_job(search.id)
+        self.assertIsNone(resolver.get_check_times("ph", search.id))
+        self.assertEqual(resolver.get_schedule_interval("ph", search.id), 60)
+
+        backend.set_job_schedule(search.id, None)
+        backend.set_store_schedule("ph", None)
+        resolver.invalidate_job(search.id)
+        resolver.invalidate_store("ph")
+        self.assertEqual(resolver.get_check_times("ph", search.id), CHECK_TIMES)
+        self.assertEqual(resolver.get_schedule_interval("ph", search.id), 43200)
 
 
 class NotificationRuleResolutionTests(unittest.TestCase):

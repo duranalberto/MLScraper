@@ -1,13 +1,18 @@
 # System-level scheduling defaults (read once at startup).
 #
+# A store entry under `stores:` is either a number (seconds between runs) or a
+# list of daily check times in `timezone`. Quote every time: YAML reads an
+# unquoted 10:30 as the number 630.
+#
 # `default_interval_seconds` applies to any store that has no entry under
 # `stores:` below. A store or an individual job can further override these
-# values at runtime via the API; those overrides live in the database, not
-# here. See docs/CONFIGURATION.md for the full system -> store -> job
-# override hierarchy.
+# values at runtime via the API with an interval; those overrides live in the
+# database, not here. See docs/CONFIGURATION.md for the full system -> store ->
+# job override hierarchy.
+timezone: America/Mexico_City
 default_interval_seconds: 400
 stores:
-  az: 600
-  ml: 300
-  lv: 400
-  ph: 400
+  az: ["00:30", "09:30", "12:00", "14:30", "17:30", "20:30"]
+  ml: ["10:00", "14:00", "18:00", "22:00"]
+  lv: ["09:30", "15:00", "20:30"]
+  ph: ["10:30", "20:30"]

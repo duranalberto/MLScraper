@@ -6,6 +6,7 @@ import { listJobsForStore } from '../api/jobs'
 import { EmptyState } from '../components/EmptyState'
 import { LoadingSkeleton } from '../components/LoadingSkeleton'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
+import { formatCheckTimes } from '../lib/formatCheckTimes'
 import SettingsPanel from '../components/SettingsPanel'
 import { StatusIndicator } from '../components/StatusIndicator'
 import { useToast } from '../components/Toast'
@@ -96,7 +97,9 @@ export default function Store() {
           <p className="mt-1 text-sm text-muted">
             Resolved schedule:{' '}
             <span className="font-mono text-fg" data-testid="store-resolved-schedule">
-              {store.resolved_schedule_interval_seconds}s
+              {store.check_times
+                ? formatCheckTimes(store.check_times, store.check_timezone)
+                : `${store.resolved_schedule_interval_seconds}s`}
             </span>
           </p>
         </div>
@@ -139,7 +142,9 @@ export default function Store() {
                   </span>
                   <span className="text-xs text-muted">
                     {job.article_count} article{job.article_count === 1 ? '' : 's'} ·{' '}
-                    {job.resolved_schedule_interval_seconds}s
+                    {job.check_times
+                      ? formatCheckTimes(job.check_times, job.check_timezone)
+                      : `${job.resolved_schedule_interval_seconds}s`}
                   </span>
                 </div>
                 <span className="shrink-0">

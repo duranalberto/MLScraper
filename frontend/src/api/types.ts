@@ -44,6 +44,9 @@ export interface StoreOut {
   is_enabled: boolean
   job_count: number
   resolved_schedule_interval_seconds: number
+  /** Daily check times; `null` while an interval is in effect. */
+  check_times?: string[] | null
+  check_timezone?: string | null
 }
 
 export interface StoreDetailOut extends StoreOut {
@@ -59,6 +62,9 @@ export interface JobOut {
   last_status: string | null
   article_count: number
   resolved_schedule_interval_seconds: number
+  /** Daily check times; `null` while an interval is in effect. */
+  check_times?: string[] | null
+  check_timezone?: string | null
 }
 
 export interface JobDetailOut extends JobOut {

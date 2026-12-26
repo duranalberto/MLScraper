@@ -26,9 +26,30 @@ override with `HOST` / `PORT`):
 docker compose exec workspace python app.py
 ```
 
-This starts scraping immediately and sends Telegram messages when
+The scraper runs only the jobs that are due (see
+[Restarts and Retries](#restarts-and-retries)) and sends Telegram messages when
 `config/telegram.yaml` is configured. Startup fails if the database is
 unreachable.
+
+## Restarts and Retries
+
+Each job's last run is read from the database at startup:
+
+- With check times, a restart makes no request unless a check passed while the
+  app was down, or the last run failed or was interrupted. Any number of missed checks becomes one run. A job with no
+  history runs at once.
+- With an interval, the job waits until its last start plus the interval.
+
+A check-time run that fails (timeout, crash, incomplete or blocked) is retried
+`RETRY_DELAY_SECONDS` after its batch ends, at most `RETRY_LIMIT` times per check
+time; a job under a persisted cooldown retries when the cooldown ends instead.
+`repeated_page` runs do not retry. A restart keeps one failure per job, so
+frequent restarts allow a few extra retries. A failed run also covers a check
+less than 60 minutes away, so a job that keeps failing can skip that check.
+
+A batch includes the `JOB_DELAY_RANGE` waits, so a large store takes a long
+time to finish. Retries, cooldown expiry and settings changes for that store
+take effect when the batch ends.
 
 ## Web UI
 
@@ -58,6 +79,9 @@ The endpoint returns:
 - motor count.
 - per-provider status, job count, active jobs, queued jobs, blocked jobs, and
   block reasons.
+
+During a wait between two jobs the provider shows `running` with no active job
+and at least one queued job. The cycle duration includes the waits.
 
 During startup it returns `503` until the scraper leaves the `starting` state.
 
@@ -108,7 +132,7 @@ escalation.
 Timeouts, navigation or startup errors, empty content and empty result pages are
 not persisted: their wait is per job and held in memory.
 
-A paused job is not looked at again until its wait ends. Each pause logs one
+A paused job is not due until its wait ends. Each pause logs one
 warning per store, with the reasons, the number of jobs and the time (in the
 process timezone) from which they resume. During a store pause `/health` can
 show fewer blocked jobs than this line, because jobs that were not due keep

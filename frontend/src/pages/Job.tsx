@@ -20,6 +20,7 @@ import { useToast } from '../components/Toast'
 import { useJobStream, type JobStreamState } from '../hooks/useJobStream'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import { normalizeWsMessage } from '../lib/normalizeWsMessage'
+import { formatCheckTimes } from '../lib/formatCheckTimes'
 import { formatScheduleInterval } from '../lib/formatScheduleInterval'
 
 /**
@@ -269,7 +270,11 @@ export default function Job() {
             </div>
             <div className="flex flex-wrap items-center gap-4 text-sm text-muted">
               <StatusIndicator kind="job" status={job.last_status ?? 'unknown'} />
-              <span>Every {formatScheduleInterval(job.resolved_schedule_interval_seconds)}</span>
+              <span>
+                {job.check_times
+                  ? `Checks ${formatCheckTimes(job.check_times, job.check_timezone)}`
+                  : `Every ${formatScheduleInterval(job.resolved_schedule_interval_seconds)}`}
+              </span>
               <span>{job.article_count} articles</span>
             </div>
           </>

@@ -18,7 +18,7 @@ No endpoint requires authentication. The Dev Container publishes the app on
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/api/stores` | Lists the 4 canonical stores (`az`, `ml`, `lv`, `ph`), seeding a `stores` row for any not yet created. Each entry has `job_count` (disabled jobs included) and `resolved_schedule_interval_seconds` (store override > system default). |
+| GET | `/api/stores` | Lists the 4 canonical stores (`az`, `ml`, `lv`, `ph`), seeding a `stores` row for any not yet created. Each entry has `job_count` (disabled jobs included), `resolved_schedule_interval_seconds` (store override > system default), and `check_times` (`["HH:MM", ...]`) with `check_timezone`, both `null` while an interval is in effect. With check times, the resolved interval is 86400 divided by their number. |
 | GET | `/api/stores/{store_key}` | Store detail: the same fields plus `schedule_interval_seconds_override` (the raw store-level override, `null` if unset) and the resolved `notification_rules` for `new_item` and `price_drop`. |
 | PATCH | `/api/stores/{store_key}/settings` | Body: `{"schedule_interval_seconds": <int|null>, "notification_rules": [{"event_type", "mode", "threshold_percent"?, "channel_kind"?, "channel_config"?, "is_enabled"?}]}`. Any field left out of the body is untouched; `schedule_interval_seconds: null` explicitly clears the store override. An unknown `event_type` returns `400`. Returns the updated store detail. |
 
@@ -26,8 +26,8 @@ No endpoint requires authentication. The Dev Container publishes the app on
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/api/stores/{store_key}/jobs` | Every job (search) under a store, including those no longer in `config/jobs.yaml`, with `article_count` and the resolved schedule interval (job override > store override > system default) for each. |
-| GET | `/api/jobs/{search_id}` | Job detail: resolved config (merged job -> store -> system), `is_first_run`, `last_synced_at`, `last_status`, and the resolved `notification_rules`. `404` if the id doesn't exist. |
+| GET | `/api/stores/{store_key}/jobs` | Every job (search) under a store, including those no longer in `config/jobs.yaml`, with `article_count` and the resolved schedule interval (job override > store override > system default), `check_times` and `check_timezone` for each. |
+| GET | `/api/jobs/{search_id}` | Job detail: resolved config (merged job -> store -> system), `check_times`, `check_timezone`, `is_first_run`, `last_synced_at`, `last_status`, and the resolved `notification_rules`. `404` if the id doesn't exist. |
 | PATCH | `/api/jobs/{search_id}/settings` | Same body shape as the store settings PATCH, scoped to this job. |
 | GET | `/api/jobs/{search_id}/results?cursor=&limit=20` | Keyset-paginated article listing, newest (`last_seen_at`, then `article_id`) first. Each item includes `previous_price` and `percent_change`, `null` when the price never changed. `limit` is 1-100, default 20. The response's `next_cursor` is an opaque string; pass it back as `cursor` for the next page, or omit/`null` it for the first/last page. |
 | WS | `/api/jobs/{search_id}/stream` | Live feed: every new/updated article for this job is pushed as JSON the moment it's scraped, **regardless of notification rules** — this is what makes a job's notifications "silent" (no Telegram push) without hiding anything from the website. The connection only receives; it ignores anything the client sends. |

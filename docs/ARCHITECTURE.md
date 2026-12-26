@@ -16,18 +16,19 @@ observer notification system, and an HTTP + WebSocket API for the website
    `ProviderCatalog` Identity Map from the database (`utils/db/`) and attaches
    canonical `Article` references into each `Motor`'s search streams.
 5. Each provider runs one scheduler loop that polls every job, but only
-   scrapes the jobs that are actually due. Due-ness and cadence come from
-   `SettingsResolver.get_schedule_interval` — the system -> store -> job
-   override hierarchy described in
-   [CONFIGURATION.md](CONFIGURATION.md#scheduling-and-notification-overrides)
-   — so jobs on the same provider can run at different frequencies. Due jobs
-   start least recently attempted first (restored from `scrape_runs` at
-   startup; ties keep config order). A job under a cooldown is next due when
-   both its interval and the cooldown have passed, and a store pause moves
-   every job of that store. A failing
-   job is logged and waits for its own next interval without affecting its
-   siblings; the `config/scrapper.yaml` backoff applies only when the provider
-   loop itself fails.
+   scrapes the jobs that are actually due. The schedule comes from
+   `SettingsResolver` — the system -> store -> job override hierarchy described
+   in [CONFIGURATION.md](CONFIGURATION.md#scheduling-and-notification-overrides)
+   — and is either a store's daily check times or an interval, so jobs on the
+   same provider can run on different schedules. Next runs are recomputed on
+   every tick. Last attempts and their results are restored from the database at
+   startup, so a restart does not re-scrape. Due jobs start least recently
+   attempted first (ties keep config order), spaced by `JOB_DELAY_RANGE`. A
+   failed check-time run is retried a bounded number of times. A job under a
+   cooldown is not due before it ends, and a store pause holds every job of that
+   store. A failing job is logged and waits for its own next run without
+   affecting its siblings; the `config/scrapper.yaml` backoff applies only when
+   the provider loop itself fails.
 6. Each `Motor` first checks `block_cooldowns` (the store row, plus its own row
    when job-scoped) and skips
    the cycle while a cooldown is active. Because the check happens after the
@@ -71,7 +72,7 @@ stores/jobs/articles endpoints are documented in [API.md](API.md).
   `SettingsResolver`-driven `evaluate_notification_event`.
 - `scraper/runtime/telegram_notifications.py`: `TelegramObserver` and
   `TelegramNotifier`.
-- `scraper/runtime/config.py`: loader for the scheduler backoff values in
+- `scraper/runtime/config.py`: loader for the scheduler backoff and retry values in
   `config/scrapper.yaml`.
 - `scraper/runtime/url_preview.py`: provider previewer registry behind the
   `preview-url` subcommand.

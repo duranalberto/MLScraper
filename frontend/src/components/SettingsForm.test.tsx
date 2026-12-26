@@ -116,4 +116,18 @@ describe('SettingsForm', () => {
     const payload = onSubmit.mock.calls[0][0] as SettingsIn
     expect(payload.schedule_interval_seconds).toBeNull()
   })
+
+  it('shows the inherited check times and that an override replaces them', () => {
+    const checked: JobDetailOut = {
+      ...BASE_JOB,
+      resolved_schedule_interval_seconds: 43200,
+      check_times: ['10:30', '20:30'],
+      check_timezone: 'America/Mexico_City',
+    }
+    render(<SettingsForm scope="job" initial={checked} onSubmit={vi.fn()} />)
+
+    expect(screen.getByText(/Minimum 15 seconds/)).toHaveTextContent(
+      'Currently inherited: checks at 10:30, 20:30 (Mexico City time). An override replaces them with a fixed interval.',
+    )
+  })
 })

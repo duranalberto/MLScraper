@@ -44,6 +44,8 @@ class StoreOut(BaseModel):
     is_enabled: bool
     job_count: int
     resolved_schedule_interval_seconds: float
+    check_times: Optional[list[str]] = None
+    check_timezone: Optional[str] = None
 
 
 class StoreDetailOut(StoreOut):
@@ -59,6 +61,8 @@ class JobOut(BaseModel):
     last_status: Optional[str] = None
     article_count: int
     resolved_schedule_interval_seconds: float
+    check_times: Optional[list[str]] = None
+    check_timezone: Optional[str] = None
 
 
 class JobDetailOut(JobOut):

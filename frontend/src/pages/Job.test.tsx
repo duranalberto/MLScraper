@@ -212,6 +212,30 @@ describe('Job page pagination', () => {
   })
 })
 
+describe('Job page schedule', () => {
+  it.each([
+    [{}, 'Every 5 min'],
+    [
+      { check_times: ['09:30', '20:30'], check_timezone: 'America/Mexico_City' },
+      'Checks at 09:30, 20:30 (Mexico City time)',
+    ],
+  ])('describes the schedule of %o', async (schedule, text) => {
+    server.use(
+      http.get('http://localhost/api/stores/:storeKey/jobs', () => HttpResponse.json([JOB])),
+      http.get('http://localhost/api/jobs/:searchId', () =>
+        HttpResponse.json({ ...JOB_DETAIL, ...schedule }),
+      ),
+      http.get('http://localhost/api/jobs/:searchId/results', () =>
+        HttpResponse.json({ items: [], next_cursor: null }),
+      ),
+    )
+
+    renderJobAt('/stores/ml/jobs/xbox-series-x')
+
+    expect(await screen.findByText(text)).toBeInTheDocument()
+  })
+})
+
 describe('Job page live feed', () => {
   // Must match useJobStream's buildStreamUrl for JOB.search_id (7) against
   // vite.config.ts's test VITE_API_BASE_URL ('http://localhost').

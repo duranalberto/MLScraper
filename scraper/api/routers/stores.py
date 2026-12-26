@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
 
-from scraper.api.deps import ensure_store_seeded, require_backend
+from scraper.api.deps import check_time_fields, ensure_store_seeded, require_backend
 from scraper.api.schemas import (
     NOTIFICATION_EVENT_TYPES,
     NotificationRuleOut,
@@ -52,6 +52,7 @@ def list_stores() -> list[StoreOut]:
                 is_enabled=store.is_enabled,
                 job_count=len(backend.list_searches_by_provider(store_key)),
                 resolved_schedule_interval_seconds=resolver.get_schedule_interval(store_key),
+                **check_time_fields(store_key),
             )
         )
     return out
@@ -70,6 +71,7 @@ def get_store(store_key: str) -> StoreDetailOut:
         is_enabled=store.is_enabled,
         job_count=len(backend.list_searches_by_provider(store_key)),
         resolved_schedule_interval_seconds=resolver.get_schedule_interval(store_key),
+        **check_time_fields(store_key),
         schedule_interval_seconds_override=store.schedule_interval_seconds,
         notification_rules=_notification_rules_out(store_key),
     )

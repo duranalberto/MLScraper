@@ -9,6 +9,7 @@ import unittest
 from collections import Counter
 from contextlib import suppress
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -423,6 +424,118 @@ class ProviderCycleSchedulerTests(unittest.IsolatedAsyncioTestCase):
             self.assertGreaterEqual(healthy_health["cycle_count"], 1)
         finally:
             await cancel_task(task)
+
+
+class PacedMotor:
+    """A motor with a job delay that records its own start."""
+
+    JOB_DELAY_RANGE = (180.0, 360.0)
+    CONCURRENCY_LIMIT = 1
+    provider_key = "paced"
+
+    def __init__(
+        self,
+        name: str,
+        events: list[str],
+        *,
+        skipped: bool = False,
+        cooldown_search_id: int | None = None,
+        crash: bool = False,
+    ) -> None:
+        self.job_id = name
+        self.events = events
+        self.skipped = skipped
+        self.crash = crash
+        self.active_cooldowns = (
+            [] if cooldown_search_id is None else [Mock(search_id=cooldown_search_id)]
+        )
+
+    async def scrape(self, caller=None, silent: bool = False) -> None:
+        self.events.append(self.job_id)
+        await asyncio.sleep(0)  # let the sibling jobs queue, as a real fetch would
+        if self.crash:
+            raise RuntimeError("boom")
+
+
+class JobDelayTests(unittest.IsolatedAsyncioTestCase):
+    async def run_jobs(self, motors: list[Any], events: list[str]) -> list[tuple[int, int]]:
+        """Run ``motors`` with a fake sleep, returning (active, queued) at each wait."""
+        limiter = concurrency_module.ProviderConcurrencyLimiter(logger=Mock())
+        counts: list[tuple[int, int]] = []
+
+        async def sleep(seconds: float) -> None:
+            self.assertTrue(180 <= seconds <= 360)
+            events.append("wait")
+            counts.append((limiter.active_count("paced"), limiter.waiting_count("paced")))
+
+        fake = SimpleNamespace(sleep=sleep, Semaphore=asyncio.Semaphore)
+        with patch.object(concurrency_module, "asyncio", fake):
+            await asyncio.gather(*(limiter.run(cast(Motor, m), AsyncMock()) for m in motors))
+        return counts
+
+    async def test_waits_between_jobs_but_not_after_the_last(self) -> None:
+        events: list[str] = []
+
+        counts = await self.run_jobs([PacedMotor(name, events) for name in ("a", "b", "c")], events)
+
+        self.assertEqual(events, ["a", "wait", "b", "wait", "c"])
+        self.assertEqual(counts, [(0, 2), (0, 1)])
+
+    async def test_no_wait_after_a_skipped_job_or_during_a_store_pause(self) -> None:
+        cases: dict[str, dict[str, Any]] = {
+            "skipped": {"skipped": True},
+            "paused": {"cooldown_search_id": 0},
+        }
+        for name, options in cases.items():
+            with self.subTest(name):
+                events: list[str] = []
+
+                await self.run_jobs(
+                    [PacedMotor("a", events, **options), PacedMotor("b", events)], events
+                )
+
+                self.assertEqual(events, ["a", "b"])
+
+    async def test_waits_after_a_crashed_job_or_a_job_only_cooldown(self) -> None:
+        cases: dict[str, dict[str, Any]] = {
+            "crash": {"crash": True},
+            "job": {"cooldown_search_id": 7},
+        }
+        for name, options in cases.items():
+            with self.subTest(name):
+                events: list[str] = []
+
+                await self.run_jobs(
+                    [PacedMotor("a", events, **options), PacedMotor("b", events)], events
+                )
+
+                self.assertEqual(events, ["a", "wait", "b"])
+
+    async def test_cancelling_during_a_wait_leaves_no_job_behind(self) -> None:
+        limiter = concurrency_module.ProviderConcurrencyLimiter(logger=Mock())
+        events: list[str] = []
+        waiting = asyncio.Event()
+
+        async def sleep(seconds: float) -> None:
+            waiting.set()
+            await asyncio.Event().wait()
+
+        fake = SimpleNamespace(sleep=sleep, Semaphore=asyncio.Semaphore)
+        with patch.object(concurrency_module, "asyncio", fake):
+            batch = asyncio.gather(
+                *(
+                    limiter.run(cast(Motor, PacedMotor(name, events)), AsyncMock())
+                    for name in ("a", "b")
+                )
+            )
+            async with asyncio.timeout(1):
+                await waiting.wait()
+                batch.cancel()
+                with suppress(asyncio.CancelledError):
+                    await batch
+
+        self.assertEqual(events, ["a"])
+        self.assertEqual((limiter.active_count("paced"), limiter.waiting_count("paced")), (0, 0))
 
 
 class TelegramFormatterTests(unittest.TestCase):

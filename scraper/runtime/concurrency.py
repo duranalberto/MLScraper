@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections import Counter
 import logging
+import random
 from typing import Awaitable, Callable
 
 from shared.scraping.motor import Motor
@@ -98,6 +99,8 @@ class ProviderConcurrencyLimiter:
 
         Exceptions from the scrape itself are logged and swallowed so one
         motor's failure never cancels its sibling motors.
+        While the slot is still held, waits ``motor.JOB_DELAY_RANGE`` seconds
+        before handing it to the next job.
         """
         provider = motor.provider_key
         semaphore = self._get_semaphore(provider, motor.CONCURRENCY_LIMIT)
@@ -112,16 +115,34 @@ class ProviderConcurrencyLimiter:
                 self._notify()
                 try:
                     await motor.scrape(caller=broadcast, silent=True)
+                except Exception:
+                    self._log_failure(motor)
                 finally:
                     self._active[provider] -= 1
                     self._notify()
+                await self._wait_between_jobs(motor)
         except Exception:
-            self._logger.exception(
-                "Motor '%s' (%s) failed during scrape; continuing with the remaining motors.",
-                motor.job_id,
-                provider,
-            )
+            self._log_failure(motor)
         finally:
             if not acquired:
                 self._waiting[provider] -= 1
             self._notify()
+
+    def _log_failure(self, motor: Motor) -> None:
+        self._logger.exception(
+            "Motor '%s' (%s) failed during scrape; continuing with the remaining motors.",
+            motor.job_id,
+            motor.provider_key,
+        )
+
+    async def _wait_between_jobs(self, motor: Motor) -> None:
+        """Space out two jobs of one store, unless no request is coming next."""
+        low, high = getattr(motor, "JOB_DELAY_RANGE", None) or (0.0, 0.0)
+        if high <= 0 or not self.waiting_count(motor.provider_key):
+            return
+        if getattr(motor, "skipped", False):
+            return
+        # A row with search_id 0 pauses the whole store.
+        if any(row.search_id == 0 for row in getattr(motor, "active_cooldowns", ())):
+            return
+        await asyncio.sleep(random.uniform(low, high))

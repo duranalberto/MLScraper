@@ -1,5 +1,7 @@
 defaults:
   PAGE_DELAY_RANGE: [1.0, 3.0]
+  # Pause between two jobs of one store: [minimum, maximum] seconds.
+  JOB_DELAY_RANGE: [0, 0]
   FRESH_SESSION_PER_PAGE: false
   MAX_RATE_LIMIT_RETRIES: 3
   RATE_LIMIT_SLEEP_CAP: 300
@@ -20,13 +22,14 @@ defaults:
   STORE_PAUSE_AFTER_BLOCKED_JOBS: 0
 
 Amazon:
-  PAGE_DELAY_RANGE: [4.0, 9.0]
+  PAGE_DELAY_RANGE: [15, 45]
+  JOB_DELAY_RANGE: [180, 360]
   FRESH_SESSION_PER_PAGE: true
   BLOCKED_BACKOFF_SECONDS: 1800
   CONCURRENCY_LIMIT: 1
 
 MercadoLibre:
-  PAGE_DELAY_RANGE: [6.0, 12.0]
+  PAGE_DELAY_RANGE: [10, 20]
   BLOCKED_BACKOFF_SECONDS: 3600
   CONCURRENCY_LIMIT: 1
   FETCH_STRATEGY: browser
@@ -39,9 +42,13 @@ MercadoLibre:
     - "body:has-text('account-verification')"
 
 Liverpool:
-  CONCURRENCY_LIMIT: 2
+  PAGE_DELAY_RANGE: [10, 20]
+  JOB_DELAY_RANGE: [180, 360]
+  CONCURRENCY_LIMIT: 1
 
 PalacioDeHierro:
+  PAGE_DELAY_RANGE: [10, 20]
+  JOB_DELAY_RANGE: [180, 360]
   BLOCKED_BACKOFF_SECONDS: 3600
   CONCURRENCY_LIMIT: 1
   FETCH_STRATEGY: browser

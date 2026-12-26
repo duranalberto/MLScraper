@@ -138,6 +138,21 @@ describe('Store page', () => {
     expect(await screen.findByText("Couldn't load this store")).toBeInTheDocument()
   })
 
+  it('shows check times in the header and job rows when present', async () => {
+    const checked = { check_times: ['10:00', '18:00'], check_timezone: 'America/Mexico_City' }
+    mockStoreEndpoints({
+      store: { ...STORE_DETAIL, ...checked },
+      jobs: [{ ...JOB, ...checked }],
+    })
+    renderShellAt('/stores/ml')
+
+    expect(await screen.findByTestId('store-resolved-schedule')).toHaveTextContent(
+      'at 10:00, 18:00 (Mexico City time)',
+    )
+    expect(await screen.findByText(/5 articles · at 10:00, 18:00/)).toBeInTheDocument()
+    expect(screen.queryByText(/300s/)).not.toBeInTheDocument()
+  })
+
   it('navigates to the job route when a job row is clicked', async () => {
     mockStoreEndpoints()
     mockJobDetailEndpoints(JOB)

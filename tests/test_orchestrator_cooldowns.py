@@ -80,6 +80,7 @@ class SchedulerTestCase(SharedBackendTestCase):
     def scrapper(motors: list[ScheduledMotor], *, interval: float = INTERVAL) -> Scrapper:
         resolver = MagicMock(spec=SettingsResolver)
         resolver.get_schedule_interval.return_value = interval
+        resolver.get_check_times.return_value = None
         return Scrapper(
             notifier=NotificationDispatcher(orchestrator_module.logger),
             motors=cast(list[Motor], motors),

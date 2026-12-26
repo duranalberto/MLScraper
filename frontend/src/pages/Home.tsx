@@ -6,6 +6,7 @@ import { EmptyState } from '../components/EmptyState'
 import { LoadingSkeleton } from '../components/LoadingSkeleton'
 import { StatusIndicator } from '../components/StatusIndicator'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
+import { formatCheckTimes } from '../lib/formatCheckTimes'
 import { formatScheduleInterval } from '../lib/formatScheduleInterval'
 
 /**
@@ -40,7 +41,9 @@ function StoreCard({ store }: { store: StoreOut }) {
         <div className="flex items-center gap-1.5">
           <dt className="text-faint">Schedule</dt>
           <dd className="text-fg">
-            every {formatScheduleInterval(store.resolved_schedule_interval_seconds)}
+            {store.check_times
+              ? formatCheckTimes(store.check_times, store.check_timezone)
+              : `every ${formatScheduleInterval(store.resolved_schedule_interval_seconds)}`}
           </dd>
         </div>
       </dl>

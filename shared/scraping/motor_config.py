@@ -31,6 +31,9 @@ def apply_motor_config(motor: Any) -> None:
     class_config = lookup_class_config(config, type(motor).__name__)
 
     motor.PAGE_DELAY_RANGE = coerce_page_delay(get_setting(motor, "PAGE_DELAY_RANGE", class_config))
+    motor.JOB_DELAY_RANGE = coerce_delay_range(
+        "JOB_DELAY_RANGE", get_setting(motor, "JOB_DELAY_RANGE", class_config)
+    )
     motor.FRESH_SESSION_PER_PAGE = coerce_bool(
         get_setting(motor, "FRESH_SESSION_PER_PAGE", class_config)
     )
@@ -106,9 +109,25 @@ def get_setting(motor: Any, key: str, class_config: dict[str, Any]) -> Any:
 
 
 def coerce_page_delay(value: Any) -> Tuple[float, float]:
+    return coerce_delay_range("PAGE_DELAY_RANGE", value)
+
+
+def coerce_delay_range(key: str, value: Any) -> Tuple[float, float]:
+    """Coerce a ``[minimum, maximum]`` delay setting.
+
+    Args:
+        key: Setting name, used in the error message.
+        value: Raw YAML or class-level value.
+
+    Returns:
+        The two bounds in seconds.
+
+    Raises:
+        ValueError: If ``value`` is not a 2-item list or tuple.
+    """
     if isinstance(value, (list, tuple)) and len(value) == 2:
         return float(value[0]), float(value[1])
-    raise ValueError(f"PAGE_DELAY_RANGE must be a 2-item list or tuple, got {value!r}.")
+    raise ValueError(f"{key} must be a 2-item list or tuple, got {value!r}.")
 
 
 def coerce_bool(value: Any) -> bool:

@@ -101,7 +101,9 @@ Each in-memory `Article` (`shared/articles/article.py`) exposes:
   `none`, `active`, `on_hold`, `finished`).
 - `history` & `status_history`: prior title/price values and global status
   transitions, capped at `MAX_HISTORY = 100`.
-- `hold_misses`: consecutive missing-item reconciliation counter.
+- `hold_misses`: consecutive missing-item reconciliation counter. A product
+  is treated as gone after three missed runs; with the shipped check times that
+  is about 1 day for `lv` and 1.5 days for `ph`.
 
 ### Strict Status Dominance Across Searches
 

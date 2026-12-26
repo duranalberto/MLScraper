@@ -14,6 +14,8 @@ CONFIG_PATH = Path(__file__).resolve().parents[2] / "config" / "scrapper.yaml"
 class RuntimeConfig:
     backoff_initial: float
     backoff_max: float
+    retry_delay_seconds: float = 1800
+    retry_limit: int = 2
 
 
 @lru_cache(maxsize=1)
@@ -36,7 +38,13 @@ def load_runtime_config(config_path: Path | str = CONFIG_PATH) -> RuntimeConfig:
     if missing:
         raise KeyError(f"Missing required scrapper config key(s) {missing!r} in '{path}'.")
 
+    for key in ("RETRY_DELAY_SECONDS", "RETRY_LIMIT"):
+        if int(data.get(key, 0)) < 0:
+            raise ValueError(f"'{key}' in '{path}' must be 0 or more.")
+
     return RuntimeConfig(
         backoff_initial=int(data["BACKOFF_INITIAL"]),
         backoff_max=int(data["BACKOFF_MAX"]),
+        retry_delay_seconds=int(data.get("RETRY_DELAY_SECONDS", RuntimeConfig.retry_delay_seconds)),
+        retry_limit=int(data.get("RETRY_LIMIT", RuntimeConfig.retry_limit)),
     )

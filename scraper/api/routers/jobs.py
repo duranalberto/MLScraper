@@ -10,7 +10,7 @@ from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query, WebSocket, WebSocketDisconnect
 
-from scraper.api.deps import require_backend
+from scraper.api.deps import check_time_fields, require_backend
 from scraper.api.schemas import (
     NOTIFICATION_EVENT_TYPES,
     ArticleSummaryOut,
@@ -46,6 +46,7 @@ def _job_out(backend: PersistenceBackend, search: SearchRecord) -> JobOut:
         resolved_schedule_interval_seconds=resolver.get_schedule_interval(
             search.provider, search.id
         ),
+        **check_time_fields(search.provider, search.id),
     )
 
 
@@ -107,6 +108,7 @@ def get_job(search_id: int) -> JobDetailOut:
         resolved_schedule_interval_seconds=resolver.get_schedule_interval(
             search.provider, search.id
         ),
+        **check_time_fields(search.provider, search.id),
         schedule_interval_seconds_override=backend.get_job_schedule(search.id),
         is_first_run=search.is_first_run,
         last_synced_at=search.last_synced_at,

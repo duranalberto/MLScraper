@@ -44,6 +44,7 @@ class Motor(ABC):
     PAGE_STRATEGY: PageScrapeStrategy | None = None
     RETRYABLE_STATUS_CODES: tuple[int, ...] = ()
     PAGE_DELAY_RANGE: Tuple[float, float] | None = None
+    JOB_DELAY_RANGE: Tuple[float, float] | None = None
     FRESH_SESSION_PER_PAGE: bool | None = None
     MAX_RATE_LIMIT_RETRIES: int | None = None
     RATE_LIMIT_SLEEP_CAP: int | None = None
@@ -84,6 +85,9 @@ class Motor(ABC):
         self.blocked_reason: str | None = None
         # Start of the last run that was not skipped; the scheduler orders by it.
         self.last_attempt_at: str = ""
+        # Start of that run as a Unix timestamp, and whether the store served it.
+        self.last_attempt_epoch: float = 0.0
+        self.last_attempt_served: bool = False
         self.skipped: bool = False
         # Unexpired cooldown rows that apply to this job.
         self.active_cooldowns: list[BlockCooldownRecord] = []
@@ -114,6 +118,9 @@ class Motor(ABC):
             is_enabled=True,
         )
         self.search_id: int = search_rec.id
+        self.last_attempt_served = (
+            search_rec.last_status == "ok" or search_rec.blocked_reason == "repeated_page"
+        )
 
         self._repository = ArticleRepository(
             self.storage_path,
@@ -195,6 +202,8 @@ class Motor(ABC):
             return
 
         self.last_attempt_at = cycle_started_at
+        self.last_attempt_epoch = cycle_start_clock
+        self.last_attempt_served = False
         try:
             if caller and self.is_first_run and not silent:
                 logger.info(
@@ -255,6 +264,7 @@ class Motor(ABC):
             self.catalog.blocked_streak.clear()
             for cooldown in cooldowns:
                 await self._clear_cooldown(cooldown.search_id, cycle_start_clock)
+        self.last_attempt_served = served
 
     def scrape_page(self, body: dict) -> Tuple[List[Any], Optional[str]]:
         """Execute the configured :class:`PageScrapeStrategy` and return ``(items, next_url)``."""

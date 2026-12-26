@@ -81,6 +81,10 @@ a provider class overrides them.
 Important keys:
 
 - `PAGE_DELAY_RANGE`: minimum and maximum delay between paginated pages.
+- `JOB_DELAY_RANGE`: minimum and maximum wait between two jobs of one store
+  (default `[0, 0]`). There is no wait after the last due job, after a skipped
+  job, or during a store pause. A batch lasts as long as its jobs plus these
+  waits.
 - `FRESH_SESSION_PER_PAGE`: whether each page gets a new HTTP session.
 - `MAX_RATE_LIMIT_RETRIES`: retry limit for rate-limit responses.
 - `RATE_LIMIT_SLEEP_CAP`: maximum retry sleep from rate-limit handling.
@@ -117,14 +121,18 @@ Provider-specific sections use class names such as `Amazon`, `MercadoLibre`,
 
 ## `config/scrapper.yaml`
 
-Controls scheduler-level backoff policy:
+Controls scheduler-level backoff and retry policy:
 
 - `BACKOFF_INITIAL`: first scheduler backoff after a provider loop error.
 - `BACKOFF_MAX`: maximum scheduler backoff after repeated provider loop errors.
+- `RETRY_DELAY_SECONDS`: wait after a batch before a failed run of a
+  check-time job is retried (default `1800`). A persisted cooldown replaces it:
+  the job retries when the cooldown ends.
+- `RETRY_LIMIT`: retries per check time (default `2`, `0` turns them off).
 
 Provider concurrency is configured with `CONCURRENCY_LIMIT` in
-`config/motors.yaml`. Per-job **scheduling frequency** (how often a search
-runs) is a separate concern, covered in
+`config/motors.yaml`. Per-job **scheduling** (when a search runs)
+is a separate concern, covered in
 [Scheduling and notification overrides](#scheduling-and-notification-overrides)
 below.
 
@@ -142,8 +150,8 @@ System defaults are read once at startup from two YAML files and are
 meant to be edited by whoever operates the service, then deployed/restarted
 like any other config file:
 
-- `config/scheduling.yaml`: `default_interval_seconds` plus an optional
-  per-store `stores:` map (seconds). See `shared/config/scheduling.py`.
+- `config/scheduling.yaml`: `default_interval_seconds`, an optional per-store
+  `stores:` map and `timezone`. See [Check times](#check-times) below.
 - `config/notifications.yaml`: one rule per event type (`new_item`,
   `price_drop`), each with a `mode` (`off` | `always` | `threshold`) and, for
   `threshold`, a `threshold_percent`. See `shared/config/notifications.py`.
@@ -154,6 +162,36 @@ database (`stores`, `searches.schedule_interval_seconds`,
 [DATA_MODEL.md](DATA_MODEL.md)) because the website's settings panels read
 and write them live, and a database is the safe place for concurrent writes
 that must persist across restarts.
+
+### Check times
+
+A `stores:` entry is one of:
+
+- a number: seconds between the end of one batch and the next run;
+- a list of daily clock times, read in the top-level `timezone`.
+
+```yaml
+timezone: America/Mexico_City
+default_interval_seconds: 400 # stores without an entry
+stores:
+  az: ["00:30", "09:30", "12:00", "14:30", "17:30", "20:30"]
+  ml: 3600
+```
+
+Quote every time. YAML reads an unquoted `10:30` as the number 630: inside a
+list startup fails and says so, but a bare `ph: 10:30` cannot be told apart from
+an interval of 630 seconds. Times must be `HH:MM`; they are sorted and
+duplicates are dropped. An empty list, a bad time, a list without `timezone` or
+an unknown time zone stops startup with the store named.
+
+A job with check times is due at the first one after its last run. A run that
+started less than 60 minutes before a check time covers that check, so keep the
+times more than an hour apart. Missed checks become one run. A time skipped by a
+DST change runs shifted by the gap, and a repeated time runs once.
+
+A job override beats a store override, which beats the check times. Overrides
+are always intervals; clearing one brings the check times back. See
+[OPERATIONS.md](OPERATIONS.md#restarts-and-retries) for restarts and retries.
 
 All three levels are resolved by `shared/settings/resolver.py::SettingsResolver`,
 which both the scheduler (`scraper/runtime/orchestrator.py`) and the API read

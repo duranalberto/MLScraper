@@ -16,7 +16,7 @@ import threading
 from typing import Optional
 
 from shared.config.notifications import NotificationDefaults, load_notification_defaults
-from shared.config.scheduling import SchedulingDefaults, load_scheduling_defaults
+from shared.config.scheduling import CheckTimes, SchedulingDefaults, load_scheduling_defaults
 from utils.db import PersistenceBackend, get_persistence_backend
 
 logger = logging.getLogger(__name__)
@@ -53,7 +53,7 @@ class SettingsResolver:
         self._scheduling_defaults = scheduling_defaults or load_scheduling_defaults()
         self._notification_defaults = notification_defaults or load_notification_defaults()
         self._lock = threading.RLock()
-        self._schedule_cache: dict[tuple[str, Optional[int]], float] = {}
+        self._schedule_cache: dict[tuple[str, Optional[int]], tuple[float, CheckTimes | None]] = {}
         self._rule_cache: dict[tuple[str, Optional[int], str], ResolvedNotificationRule] = {}
 
     def _backend(self) -> PersistenceBackend | None:
@@ -75,29 +75,49 @@ class SettingsResolver:
     # ------------------------------------------------------------------
 
     def get_schedule_interval(self, store_key: str, search_id: int | None = None) -> float:
+        """Return the interval in seconds; with check times, the average one."""
+        return self._schedule(store_key, search_id)[0]
+
+    def get_check_times(self, store_key: str, search_id: int | None = None) -> CheckTimes | None:
+        """Return the check times in effect.
+
+        Args:
+            store_key: Store to resolve.
+            search_id: Job to resolve, or ``None`` for the store level.
+
+        Returns:
+            The store's check times, or ``None`` when a job or store override
+            exists or the store is configured with an interval.
+        """
+        return self._schedule(store_key, search_id)[1]
+
+    def _schedule(self, store_key: str, search_id: int | None) -> tuple[float, CheckTimes | None]:
         cache_key = (store_key, search_id)
         with self._lock:
             cached = self._schedule_cache.get(cache_key)
             if cached is not None:
                 return cached
 
-        resolved = self._resolve_schedule_interval(store_key, search_id)
+        resolved = self._resolve_schedule(store_key, search_id)
 
         with self._lock:
             self._schedule_cache[cache_key] = resolved
         return resolved
 
-    def _resolve_schedule_interval(self, store_key: str, search_id: int | None) -> float:
+    def _resolve_schedule(
+        self, store_key: str, search_id: int | None
+    ) -> tuple[float, CheckTimes | None]:
         backend = self._backend()
         if backend is not None:
             if search_id is not None:
                 job_override = backend.get_job_schedule(search_id)
                 if job_override is not None:
-                    return float(job_override)
+                    return float(job_override), None
             store = backend.get_store(store_key)
             if store is not None and store.schedule_interval_seconds is not None:
-                return float(store.schedule_interval_seconds)
-        return self._scheduling_defaults.for_store(store_key)
+                return float(store.schedule_interval_seconds), None
+        defaults = self._scheduling_defaults
+        return defaults.for_store(store_key), defaults.check_times_for(store_key)
 
     # ------------------------------------------------------------------
     # Notifications

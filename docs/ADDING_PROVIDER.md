@@ -24,8 +24,9 @@ needs multiple parsing modes or pagination helpers.
    - `register_url_previewer` in `scraper/runtime/url_preview.py`
      (`preview-url` command).
    - `KNOWN_STORES` in `frontend/src/components/stores.ts` (web UI navigation).
-8. Add default or provider-specific policy in `config/motors.yaml`, and an
-   interval in `config/scheduling.yaml` if the default does not fit.
+8. Add default or provider-specific policy in `config/motors.yaml`, and
+   check times or an interval in `config/scheduling.yaml` if the default does not
+   fit.
 9. Add a safe example job to `config/jobs.yaml.example`.
 10. Add parser and configuration tests in `tests/`.
 11. Add a provider guide under `docs/`, link it from `docs/README.md` and
