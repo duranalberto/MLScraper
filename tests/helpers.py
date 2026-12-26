@@ -13,9 +13,8 @@ def empty_article_storage() -> Iterator[None]:
 
     A database is mandatory (see ``utils/db/registry.py``), so tests that
     build a real provider ``Motor`` need *some* active backend rather than
-    local data on disk. A throwaway ``:memory:`` SQLite database gives the
-    same "starts with nothing" guarantee the old JSON-file mock gave, without
-    touching the filesystem or a real MySQL server.
+    local data on disk. A throwaway ``:memory:`` SQLite database starts empty
+    without touching the filesystem or a real MySQL server.
     """
     backend = SQLitePersistenceBackend(":memory:")
     backend.ensure_schema()

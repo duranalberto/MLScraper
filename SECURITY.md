@@ -16,8 +16,9 @@ running.
 
 ## Runtime Data
 
-Files under `data/` can contain product history and operational state. Treat
-them as local runtime data. Do not commit scrape output.
+The relational database holds product history and operational state, and database
+dumps contain the same data. Treat both as local runtime data. Do not commit
+dumps or scrape output.
 
 ## Scraping Safety
 

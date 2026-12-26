@@ -61,7 +61,7 @@ Read `docs/README.md` first for the full index, then open only the relevant doc:
 ## Context Discipline
 
 - Search selectively with `rg` / `rg --files` (or `fd`).
-- **Never read whole:** `frontend/package-lock.json`, `frontend/node_modules/`, `frontend/dist/`, `data/`, `.ruff_cache/`, or binary/media assets.
+- **Never read whole:** `frontend/package-lock.json`, `frontend/node_modules/`, `frontend/dist/`, `.ruff_cache/`, or binary/media assets.
 
 ## Implementation Notes
 

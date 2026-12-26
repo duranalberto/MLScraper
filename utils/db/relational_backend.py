@@ -10,8 +10,7 @@ Two methods are deliberately **not** here, and stay backend-specific on
 :class:`utils.db.sqlite_backend.SQLitePersistenceBackend`:
 
 - ``ensure_schema``: DDL and schema-upgrade checks are inherently
-  dialect-specific (``information_schema`` vs ``PRAGMA table_info``, and
-  MySQL's legacy column-widening migration has no SQLite equivalent).
+  dialect-specific (``information_schema`` vs ``PRAGMA table_info``).
 - ``upsert_search``: the ``searches`` table has *two* independent unique
   constraints (``(provider, job_id)`` and ``storage_path``). SQLite's
   ``ON CONFLICT(columns)`` can only target one constraint at a time, so a

@@ -1,8 +1,8 @@
 # MLScraper
 
 MLScraper is a Python and FastAPI product tracker for online stores. It runs
-configured scraping jobs on a schedule, stores product snapshots under `data/`,
-and can send Telegram notifications for new listings and price drops.
+configured scraping jobs on a schedule, stores product data in a relational
+database, and can send Telegram notifications for new listings and price drops.
 
 Supported providers:
 

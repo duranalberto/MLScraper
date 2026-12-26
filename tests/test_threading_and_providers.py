@@ -644,7 +644,7 @@ class MercadoLibreStabilityTests(unittest.IsolatedAsyncioTestCase):
             return html
 
         motor._fetch = fake_fetch
-        motor.save_to_file = AsyncMock()
+        motor.flush_cycle = AsyncMock()
 
         await motor.scrape(silent=True)
 
@@ -652,7 +652,7 @@ class MercadoLibreStabilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(motor.blocked_reason, "mercado_libre_js_required")
         self.assertIn(existing, motor.active)
         self.assertEqual(len(motor.on_hold), 0)
-        motor.save_to_file.assert_awaited_once()
+        motor.flush_cycle.assert_awaited_once()
 
     async def test_browser_fetch_timeout_does_not_reconcile_missing_items(self) -> None:
         with empty_article_storage():
@@ -671,7 +671,7 @@ class MercadoLibreStabilityTests(unittest.IsolatedAsyncioTestCase):
             return None
 
         motor._fetch = fake_fetch
-        motor.save_to_file = AsyncMock()
+        motor.flush_cycle = AsyncMock()
 
         await motor.scrape(silent=True)
 

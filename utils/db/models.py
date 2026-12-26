@@ -163,7 +163,7 @@ class PersistenceBackend(Protocol):
     """Protocol implemented by relational persistence backends (MySQL and SQLite)."""
 
     def ensure_schema(self) -> None:
-        """Create all 8 relational tables and indexes if they do not exist."""
+        """Create all 11 relational tables and indexes if they do not exist."""
         ...
 
     def upsert_search(

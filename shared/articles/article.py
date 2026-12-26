@@ -280,7 +280,7 @@ class Article:
 
     def dump(self) -> Dict[str, Any]:
         """
-        Serialise to a dict suitable for JSON storage.
+        Serialise to a plain dict for API payloads and history rows.
         `job_id` is intentionally omitted — it belongs to the Motor,
         not to individual articles.
         """

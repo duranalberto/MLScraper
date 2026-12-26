@@ -21,7 +21,7 @@ from .schema import SQLITE_SCHEMA_DDL, normalize_provider_key
 class SQLitePersistenceBackend(RelationalPersistenceBackend):
     """Relational SQLite implementation of :class:`PersistenceBackend`.
 
-    Mirrors the exact 8-table schema and atomic Compare-And-Swap semantics of
+    Mirrors the exact 11-table schema and atomic Compare-And-Swap semantics of
     :class:`~utils.db.mysql_backend.MySQLPersistenceBackend` for deterministic
     in-memory or file-backed testing and local environments where a MySQL
     daemon is not running.

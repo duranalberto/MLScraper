@@ -119,7 +119,7 @@ class Motor(ABC):
             search_id=self.search_id,
         )
 
-        self.load_from_file()
+        self.load_articles()
         self.is_first_run = len(self.get_all()) == 0
 
     async def _fetch(
@@ -210,7 +210,7 @@ class Motor(ABC):
                 )
 
             self.is_first_run = False
-            await self.save_to_file()
+            await self.flush_cycle()
 
             if not silent:
                 logger.info(
@@ -219,7 +219,7 @@ class Motor(ABC):
                     len(results),
                 )
         elif self.search_id > 0:
-            await self.save_to_file()
+            await self.flush_cycle()
 
     def scrape_page(self, body: dict) -> Tuple[List[Any], Optional[str]]:
         """Execute the configured :class:`PageScrapeStrategy` and return ``(items, next_url)``."""
@@ -398,17 +398,16 @@ class Motor(ABC):
 
     def create_article(self, data: dict) -> Optional[Article]:
         try:
-            # Drop 'search_term' if it was loaded from an old JSON file
-            # that still has the field.  It is no longer part of Article.
-            clean = {k: v for k, v in data.items() if k != "search_term"}
-            return Article.create(clean)
+            return Article.create(data)
         except Exception:
             return None
 
-    def load_from_file(self) -> None:
+    def load_articles(self) -> None:
+        """Load this search's persisted articles from the database catalog."""
         self._repository.load()
 
-    async def save_to_file(self) -> None:
+    async def flush_cycle(self) -> None:
+        """Persist the finished scrape cycle and its run record to the database."""
         try:
             now_loop = asyncio.get_running_loop().time()
         except RuntimeError:

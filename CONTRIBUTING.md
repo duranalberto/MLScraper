@@ -116,5 +116,5 @@ def scrape_page(self, body: dict) -> tuple[list[dict], str | None]:
 - Tests were run or skipped with a reason.
 - Config changes are documented.
 - New providers include parser tests.
-- `config/telegram.yaml` and runtime files under `data/` are not committed.
+- `config/telegram.yaml` and database dumps are not committed.
 - README or docs are updated for user-visible changes.

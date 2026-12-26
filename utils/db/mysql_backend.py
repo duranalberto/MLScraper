@@ -62,42 +62,13 @@ class MySQLPersistenceBackend(RelationalPersistenceBackend):
             return False
 
     def ensure_schema(self) -> None:
-        """Create all 8 relational tables if they do not exist and upgrade column widths if needed."""
+        """Create all 11 relational tables if they do not exist and add missing columns."""
         with self._lock:
             if self._schema_ensured:
                 return
             with self._transaction() as cursor:
                 for ddl in MYSQL_SCHEMA_DDL:
                     cursor.execute(ddl)
-                # Ensure legacy VARCHAR(128) identifier column is widened to VARCHAR(2048)
-                cursor.execute("""
-                    SELECT CHARACTER_MAXIMUM_LENGTH
-                    FROM information_schema.COLUMNS
-                    WHERE TABLE_SCHEMA = DATABASE()
-                      AND TABLE_NAME = 'articles'
-                      AND COLUMN_NAME = 'identifier'
-                    """)
-                col_info = cursor.fetchone()
-                if (
-                    isinstance(col_info, dict)
-                    and col_info.get("CHARACTER_MAXIMUM_LENGTH") is not None
-                    and int(col_info["CHARACTER_MAXIMUM_LENGTH"]) < 2048
-                ):
-                    cursor.execute(
-                        "ALTER TABLE articles DROP INDEX uk_articles_provider_identifier"
-                    )
-                    cursor.execute("""
-                        ALTER TABLE articles
-                        MODIFY COLUMN identifier VARCHAR(2048) NOT NULL,
-                        MODIFY COLUMN price DECIMAL(16, 2) NOT NULL DEFAULT 0.00,
-                        MODIFY COLUMN initial_price DECIMAL(16, 2) NOT NULL DEFAULT 0.00,
-                        MODIFY COLUMN lowest_price DECIMAL(16, 2) NOT NULL DEFAULT 0.00,
-                        MODIFY COLUMN highest_price DECIMAL(16, 2) NOT NULL DEFAULT 0.00,
-                        ADD UNIQUE KEY uk_articles_provider_identifier (provider, identifier(512))
-                        """)
-                    cursor.execute(
-                        "ALTER TABLE article_history MODIFY COLUMN price DECIMAL(16, 2) DEFAULT NULL"
-                    )
                 # Ensure the job-level schedule override column exists on upgrades.
                 cursor.execute("""
                     SELECT COLUMN_NAME

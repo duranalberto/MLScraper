@@ -1,6 +1,6 @@
 """Relational schema DDL and the provider/store key-normalization helper.
 
-Defines the 8-table MySQL/MariaDB and SQLite DDL used by
+Defines the 11-table MySQL/MariaDB and SQLite DDL used by
 :class:`utils.db.mysql_backend.MySQLPersistenceBackend` and
 :class:`utils.db.sqlite_backend.SQLitePersistenceBackend`, and
 :func:`normalize_provider_key`, the single place that maps a provider name or
@@ -30,7 +30,7 @@ def normalize_provider_key(provider_or_path: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Complete 8-Table MySQL 8.0 / MariaDB DDL Specification
+# Complete 11-Table MySQL 8.0 / MariaDB DDL Specification
 # ---------------------------------------------------------------------------
 
 MYSQL_SCHEMA_DDL: tuple[str, ...] = (
@@ -91,7 +91,7 @@ MYSQL_SCHEMA_DDL: tuple[str, ...] = (
         id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
         provider VARCHAR(16) NOT NULL COMMENT 'Store key: az, lv, ml, ph',
         job_id VARCHAR(255) NOT NULL COMMENT 'Human-readable job_id from jobs.yaml',
-        storage_path VARCHAR(255) NOT NULL COMMENT 'Normalized qualifier slug (maps to legacy JSON filename)',
+        storage_path VARCHAR(255) NOT NULL COMMENT 'Stable unique search key, e.g. amazon/macbook.json (not a file path)',
         is_enabled TINYINT(1) NOT NULL DEFAULT 1 COMMENT '1 if active in jobs.yaml, 0 if archived/commented-out',
         is_first_run TINYINT(1) NOT NULL DEFAULT 1 COMMENT '1 until the search completes its first scrape cycle',
         query_text TEXT DEFAULT NULL COMMENT 'Search query string if query-based',

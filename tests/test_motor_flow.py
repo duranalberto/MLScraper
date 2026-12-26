@@ -185,35 +185,35 @@ class MotorScrapeIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_completed_scrape_reconciles_missing_active_item_to_on_hold(self) -> None:
         motor = make_motor([([], None)])
         motor.active.add(Article("missing", "Missing", 10.0))
-        motor.save_to_file = AsyncMock()  # type: ignore[method-assign]
+        motor.flush_cycle = AsyncMock()  # type: ignore[method-assign]
 
         await motor.scrape(silent=True)
 
         self.assertEqual(len(motor.active), 0)
         self.assertEqual([article.identifier for article in motor.on_hold], ["missing"])
-        motor.save_to_file.assert_awaited_once()
+        motor.flush_cycle.assert_awaited_once()
 
     async def test_incomplete_scrape_skips_missing_item_reconciliation(self) -> None:
         motor = make_motor([])
         motor.active.add(Article("existing", "Existing", 10.0))
         motor._fetch = AsyncMock(return_value=None)  # type: ignore[method-assign]
-        motor.save_to_file = AsyncMock()  # type: ignore[method-assign]
+        motor.flush_cycle = AsyncMock()  # type: ignore[method-assign]
 
         await motor.scrape(silent=True)
 
         self.assertEqual([article.identifier for article in motor.active], ["existing"])
         self.assertEqual(len(motor.on_hold), 0)
-        motor.save_to_file.assert_awaited_once()
+        motor.flush_cycle.assert_awaited_once()
 
     async def test_blocked_until_skips_scrape_without_saving(self) -> None:
         motor = make_motor([([], None)])
-        motor.save_to_file = AsyncMock()  # type: ignore[method-assign]
+        motor.flush_cycle = AsyncMock()  # type: ignore[method-assign]
         motor.mark_blocked("rate_limited", cooldown=60)
 
         await motor.scrape(silent=True)
 
         self.assertEqual(motor.fetched_urls, [])
-        motor.save_to_file.assert_not_awaited()
+        motor.flush_cycle.assert_not_awaited()
 
     async def test_fresh_session_per_page_fetches_each_page_with_new_session(self) -> None:
         motor = make_motor(
@@ -226,7 +226,7 @@ class MotorScrapeIntegrationTests(unittest.IsolatedAsyncioTestCase):
             ]
         )
         motor.FRESH_SESSION_PER_PAGE = True
-        motor.save_to_file = AsyncMock()  # type: ignore[method-assign]
+        motor.flush_cycle = AsyncMock()  # type: ignore[method-assign]
 
         with patch("shared.scraping.motor.asyncio.sleep", new=AsyncMock()):
             await motor.scrape(silent=True)
@@ -249,7 +249,7 @@ class MotorScrapeIntegrationTests(unittest.IsolatedAsyncioTestCase):
             ]
         )
         caller = AsyncMock()
-        motor.save_to_file = AsyncMock()  # type: ignore[method-assign]
+        motor.flush_cycle = AsyncMock()  # type: ignore[method-assign]
 
         with patch("shared.scraping.motor.logger") as logger:
             await motor.scrape(caller=caller, silent=False)
@@ -286,7 +286,7 @@ class PageScrapeStrategyTests(unittest.IsolatedAsyncioTestCase):
     async def test_browser_fetch_strategy_does_not_open_aiohttp_client_session(self) -> None:
         motor = make_motor([([{"identifier": "one", "title": "One", "price": 10.0}], None)])
         motor.FETCH_STRATEGY = "browser"
-        motor.save_to_file = AsyncMock()  # type: ignore[method-assign]
+        motor.flush_cycle = AsyncMock()  # type: ignore[method-assign]
 
         with patch(
             "shared.scraping.motor.ClientSession",
