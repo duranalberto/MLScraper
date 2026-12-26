@@ -1,31 +1,34 @@
 # Architecture
 
 MLScraper is a scheduled scraper service wrapped by a FastAPI application with
-a hybrid in-memory + MySQL persistence layer, an asynchronous queue-backed
+a hybrid in-memory + relational persistence layer (MySQL/MariaDB or SQLite), an asynchronous queue-backed
 observer notification system, and an HTTP + WebSocket API for the website
 (stores, jobs/searches, articles, and a live per-job feed).
 
 ## Runtime Flow
 
 1. `app.py` creates the FastAPI app (or runs the `preview-url` CLI subcommand)
-   and mounts the stores/jobs/articles API routers (`scraper/api/routers/`).
+   and mounts the stores/jobs/articles API routers (`scraper/api/routers/`),
+   then the built web UI from `frontend/dist/` when that folder exists.
 2. The FastAPI lifespan hook starts `Scrapper.run()` as a background task.
 3. `Scrapper` loads configured motors from `config/jobs.yaml`.
 4. Each store/provider (`az`, `lv`, `ml`, `ph`) hydrates a shared in-memory
-   `ProviderCatalog` Identity Map from MySQL (`utils/db/`) and attaches
+   `ProviderCatalog` Identity Map from the database (`utils/db/`) and attaches
    canonical `Article` references into each `Motor`'s search streams.
 5. Each provider runs one scheduler loop that polls every job, but only
    scrapes the jobs that are actually due. Due-ness and cadence come from
    `SettingsResolver.get_schedule_interval` — the system -> store -> job
    override hierarchy described in
    [CONFIGURATION.md](CONFIGURATION.md#scheduling-and-notification-overrides)
-   — so jobs on the same provider can run at different frequencies, and one
-   job's scrape error only delays that job's own next attempt.
+   — so jobs on the same provider can run at different frequencies. A failing
+   job is logged and waits for its own next interval without affecting its
+   siblings; the `config/scrapper.yaml` backoff applies only when the provider
+   loop itself fails.
 6. Each `Motor` fetches pages (`aiohttp` or Playwright `browser`), parses pages
    via its `PageScrapeStrategy`, synchronizes discoveries/updates through
    `ProviderCatalog` (First-Writer-Wins & Compare-And-Swap), reconciles missing
    items in $O(N + M)$ in-memory set operations, flushes cycle state and
-   `scrape_runs` telemetry to MySQL, and reports each new/updated article back
+   `scrape_runs` telemetry to the database, and reports each new/updated article back
    to `Scrapper._broadcast`.
 7. `Scrapper._broadcast` fans every event out to two independent consumers:
    `NotificationDispatcher` (which resolves the applicable notification rule
@@ -57,6 +60,13 @@ stores/jobs/articles endpoints are documented in [API.md](API.md).
   `SettingsResolver`-driven `evaluate_notification_event`.
 - `scraper/runtime/telegram_notifications.py`: `TelegramObserver` and
   `TelegramNotifier`.
+- `scraper/runtime/config.py`: loader for the scheduler backoff values in
+  `config/scrapper.yaml`.
+- `scraper/runtime/url_preview.py`: provider previewer registry behind the
+  `preview-url` subcommand.
+- `scraper/jobs/`: YAML job loading and enum coercion (`loader.py`), job-to-motor
+  factories (`factories.py`), and motor assembly (`registry.py`,
+  `generator.py`).
 - `shared/settings/resolver.py`: `SettingsResolver`, the system -> store -> job
   override hierarchy for scheduling and notification rules.
 - `shared/config/scheduling.py`, `shared/config/notifications.py`: YAML
@@ -93,6 +103,24 @@ stores/jobs/articles endpoints are documented in [API.md](API.md).
   `ensure_schema` DDL, and `upsert_search` (the one method that can't be
   shared — see that module's docstring for why). See
   [DATA_MODEL.md](DATA_MODEL.md) for the schema.
+
+- `utils/og_image.py`: resolves the article preview images served by
+  `/api/articles/{article_id}/preview`.
+- `utils/spa_static.py`: serves the web UI with an `index.html` fallback for
+  client-side routes.
+- `utils/telegram.py`, `utils/headers.py`: Telegram client and browser-like
+  request headers.
+
+## Fetching
+
+Motors use `FETCH_STRATEGY` from `config/motors.yaml`:
+
+- `aiohttp` is the default lightweight HTTP fetcher.
+- `browser` uses Playwright Chromium for pages that need browser rendering or
+  selector-based readiness checks.
+
+Browser mode can mark a motor as blocked when configured selectors or URL
+fragments indicate a gate, timeout, or anti-bot page.
 
 ## Provider Boundaries
 

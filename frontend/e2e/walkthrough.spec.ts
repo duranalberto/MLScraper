@@ -9,7 +9,7 @@ import type {
 } from '../src/api/types'
 
 /**
- * Task E2 — E2E click-through with Playwright.
+ * E2E click-through with Playwright.
  *
  * Nothing here talks to a real backend: every REST call is intercepted with
  * `page.route` and fulfilled with fixture JSON matching the real response

@@ -25,7 +25,7 @@ const NEW_ITEM_RAW = {
   highest_price: 499.99,
 }
 
-// A price update broadcast. Per Gap #1, the orchestrator does not compute
+// A price update broadcast. The orchestrator does not compute
 // previous_price/percent_change for the live broadcast path, so a realistic
 // "price drop" message looks the same shape as any other update — it just
 // carries a different `price`.

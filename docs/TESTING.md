@@ -5,13 +5,16 @@ default: `tests/__init__.py` pins persistence to a throwaway in-memory SQLite
 database, overriding the Dev Container's `DB_*` settings, so the suite never
 reaches the real MariaDB database. `tests/test_isolation.py` guards this.
 
+Run the commands below in a Dev Container terminal, or prefix each one with
+`docker compose exec -T workspace` from the host.
+
 Run the suite:
 
 ```bash
 python -m unittest discover -v
 ```
 
-Optional checks:
+Developer checks:
 
 ```bash
 pyright
@@ -22,12 +25,15 @@ black --check .
 ## Test Library Layout
 
 - `tests/test_isolation.py` verifies that the persistence fallback stays in memory.
+- `tests/test_api.py` covers the stores, jobs, and articles endpoints and the
+  WebSocket route.
 - `tests/test_articles.py` covers `Article`, history, status history, streams,
   and lifecycle transitions.
 - `tests/test_config.py` covers runtime and motor configuration parsing,
   coercion, defaults, and provider override precedence.
 - `tests/test_fetchers.py` covers HTTP/browser fetch retry, rate-limit, timeout,
   blocked-page, and selector behavior with fakes.
+- `tests/test_job_stream_hub.py` covers the live-feed WebSocket hub.
 - `tests/test_jobs.py` covers job YAML loading, enum coercion, factory
   behavior, slugging, and provider storage path generation.
 - `tests/test_motor_flow.py` covers shared `Motor` scrape flow, incomplete-page
@@ -38,10 +44,19 @@ black --check .
 - `tests/test_db_persistence.py` covers the relational persistence contract:
   Compare-And-Swap semantics, cross-search Identity Map rules, and the MySQL
   backend's SQL.
+- `tests/test_og_image.py` covers the article preview-image resolver.
 - `tests/test_provider_parsers.py` covers provider parser and URL edge cases.
+- `tests/test_settings_resolver.py` covers the system -> store -> job override
+  hierarchy.
+- `tests/test_spa_static.py` covers SPA fallback serving and `HOST` / `PORT`
+  parsing.
 - `tests/test_threading_and_providers.py` is the existing regression suite for
   package boundaries, provider scheduling, core parser fixtures, and historical
   behavior that has not yet been split into narrower modules.
+- `tests/test_url_preview.py` covers the `preview-url` command's URL resolution.
+
+The web UI has its own Vitest and Playwright tests; see
+[frontend/README.md](../frontend/README.md#checks).
 
 `tests/helpers.py` contains test-only utilities, notably
 `empty_article_storage()`, which gives a real `Motor` construction a fresh,

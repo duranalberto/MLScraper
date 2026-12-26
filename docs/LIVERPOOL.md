@@ -9,7 +9,7 @@ explicit `url`, because explicit URLs are used unchanged.
 - `query` only: resolves and builds a global seller-filtered search URL.
 - `page` only: resolves and builds the seller-filtered URL for that page.
 - `page` plus `query`: builds `https://www.liverpool.com.mx/tienda/N-{page_token}?s={query}`.
-- `page=zapatos` plus `talla`: builds a seeded seller+talla fixture URL for
+- `page=zapatos_hombre` plus `talla`: builds a seeded seller+talla fixture URL for
   supported combinations only.
 - `url`: bypasses all generated URL rules and is used exactly as configured.
 - `category`: legacy alias for `page`; conflicting `page` and `category` values are rejected.
@@ -50,15 +50,21 @@ The resolver uses `data.encryptedFilters` (or legacy
 selects `variants.sellernames = liverpool` (via `filtersGroups` or `filter`).
 Page URLs also require `ancestors` matching the page category id and build
 `/tienda/{category_id_lower}/{N-token}` (with `?showPLP` appended on `landing`
-pages so SSR renders `initialResults`). If Liverpool does not return a valid
-seller-filtered route, generated jobs fail fast and the job must provide an
-explicit `url`.
+pages so SSR renders `initialResults`).
+
+Each resolved token is saved in the `provider_url_cache` table. If the request
+itself fails or returns invalid JSON, the last saved token is used. If there is
+none, or Liverpool answers without a valid seller-filtered route, the job is
+logged and skipped, and needs an explicit `url`.
 
 The full `N-` tokens are still opaque. Tests should validate generated URLs
 against known-good seller-filtered URLs, but page metadata should not store the
 tokens.
 
 ## Page Catalogue
+
+The seller URLs below are captured references in Liverpool's slug form. Generated
+page URLs use the lowercase category id in place of the slug, as described above.
 
 | Page key | Kind | Breadcrumb | Canonical URL | Liverpool seller URL |
 | --- | --- | --- | --- | --- |
@@ -75,8 +81,8 @@ tokens.
 | `accesorios_computacion` | Products | Home > Electrónica > Computación > Accesorios Computación | `https://www.liverpool.com.mx/tienda/accesorios-computaci%C3%B3n/cat670053` | `https://www.liverpool.com.mx/tienda/accesorios-computaci%C3%B3n/N-S1sLjNksKoG%2BC2c1SDPsHPyN7Zg7IIn7KTQOnaUXA84%3D` |
 | `videojuegos` | Landing | Home > Videojuegos | `https://www.liverpool.com.mx/tienda/videojuegos/cat670055` | `https://www.liverpool.com.mx/tienda/videojuegos/N-S1sLjNksKoG%2BC2c1SDPsHHgKKoxCWs4ssLitZ2y5bdQ%3D` |
 | `nintendo` | Landing | Home > Videojuegos > Nintendo | `https://www.liverpool.com.mx/tienda/nintendo/cat5030010` | `https://www.liverpool.com.mx/tienda/nintendo/N-S1sLjNksKoG%2BC2c1SDPsHKoOUK876ftr4S1vpt6rlqU%3D` |
-| `playstation` | Landing | Home > Videojuegos > PlayStation | `https://www.liverpool.com.mx/tienda/playstation/cat1161024` | resolved at runtime via `/getPlpFilter` with `categoryId=CAT1161024` and `Fs=liverpool` |
-| `zapatos_hombre` | Landing | Home > Hombre > Zapatos | `https://www.liverpool.com.mx/tienda/zapatos/cat5040004` | resolved at runtime via `/getPlpFilter` with `categoryId=CAT5040004` and `Fs=liverpool` |
+| `playstation` | Landing | Home > Videojuegos > PlayStation | `https://www.liverpool.com.mx/tienda/playstation/cat1161024` | resolved at runtime via `/api/plp/search` with `categoryId=cat1161024` |
+| `zapatos_hombre` | Landing | Home > Hombre > Zapatos | `https://www.liverpool.com.mx/tienda/zapatos/cat5040004` | resolved at runtime via `/api/plp/search` with `categoryId=cat5040004` |
 | `consolas_nintendo` | Products | Home > Videojuegos > Nintendo > Consolas Nintendo | `https://www.liverpool.com.mx/tienda/consolas-nintendo/catst16854843` | `https://www.liverpool.com.mx/tienda/consolas-nintendo/N-S1sLjNksKoG%2BC2c1SDPsHMZu13evjQvlZwcij64vMMV4Z%2ByNx1qLg8geatR3xCA5` |
 | `juegos_nintendo` | Products | Home > Videojuegos > Nintendo > Juegos Nintendo | `https://www.liverpool.com.mx/tienda/juegos-nintendo/catst14539980` | `https://www.liverpool.com.mx/tienda/juegos-nintendo/N-S1sLjNksKoG%2BC2c1SDPsHEMtiDHLusAuxLK0y30fWRU5PhnhiYjJElHuz9EseRgf` |
 | `controles_nintendo` | Products | Home > Videojuegos > Nintendo > Controles Nintendo | `https://www.liverpool.com.mx/tienda/controles-nintendo/catst20605695` | `https://www.liverpool.com.mx/tienda/controles-nintendo/N-S1sLjNksKoG%2BC2c1SDPsHCsVwygWvVuPuIw9xarBO8VTKv41DLyvSQbEdA8sg1qy` |

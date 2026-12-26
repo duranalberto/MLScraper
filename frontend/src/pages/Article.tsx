@@ -9,14 +9,14 @@ import { PreviewImage } from '../components/PreviewImage'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
 
 /**
- * Article detail page (Task D6).
+ * Article detail page.
  *
  * ## `appears_in[].provider` vs. store key
  *
  * `ArticleAppearsInOut.provider` (and `ArticleDetailOut.provider`) are the
  * *same* canonical short store key used everywhere else in this app
  * (`KNOWN_STORES[].storeKey`, the `:storeKey` route param): confirmed by
- * reading `utils/db.py`, where the backing `provider` columns on both the
+ * reading `utils/db/schema.py`, where the backing `provider` columns on both the
  * `articles` and `searches` tables are explicitly commented
  * `"Store key: az, lv, ml, ph"`, and `scraper/api/routers/articles.py`
  * passes `row["provider"]` straight through with no translation. So
@@ -28,7 +28,7 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle'
  *
  * This is the per-search article *lifecycle* status (`active` | `on_hold` |
  * `finished`), not job health: the backing `search_articles.status` column
- * (`utils/db.py`) is commented `"Per-search status: active | on_hold |
+ * (`utils/db/schema.py`) is commented `"Per-search status: active | on_hold |
  * finished"`, and `ArticleSummaryOut.search_status` (the same field name,
  * same join) is already rendered by `FeedCard.tsx` with
  * `StatusIndicator kind="article"`. So each row below also uses

@@ -34,16 +34,16 @@ import type { ArticleSummaryOut } from '../api/types'
  *
  * (See `shared/scraping/motor.py`'s `Motor._article_payload`, which wraps
  * `Article.dump()` from `shared/articles/article.py`.) Note the real
- * `broadcast_type` values are `"new_element"` / `"is_updated"` — NOT
- * `"new_item"` / `"price_drop"` as an earlier paraphrase of this plan
- * guessed. This function does not branch on `broadcast_type` at all: both
- * cases map the same way (new vs. existing `article_id` is the caller's
- * concern when splicing into the cache, not this function's).
+ * `broadcast_type` values are `"new_element"` / `"is_updated"` — NOT the
+ * notification rule names `"new_item"` / `"price_drop"`. This function does
+ * not branch on `broadcast_type` at all: both cases map the same way (new vs.
+ * existing `article_id` is the caller's concern when splicing into the cache,
+ * not this function's).
  *
  * There is NO `previous_price` or `percent_change` field on a live message
- * today — the orchestrator's broadcast path does not compute those (this
- * plan's documented Gap #1) — so they are only carried through if present,
- * and otherwise come back `null`. Don't fabricate them.
+ * — the orchestrator's broadcast path does not compute those — so they are
+ * only carried through if present, and otherwise come back `null`. Don't
+ * fabricate them.
  *
  * `datetime` is the single timestamp a live message carries for the
  * article's last-seen moment; it populates BOTH `first_seen_at` and

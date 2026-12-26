@@ -2,8 +2,7 @@
 
 Fetches a target URL and extracts its ``og:image`` (falling back to
 ``twitter:image``) meta tag, the same way Telegram's own link-preview bot
-resolves a page's preview image. This replaces the frontend's prior reliance
-on the public, rate-limited Microlink API.
+resolves a page's preview image.
 """
 
 from __future__ import annotations

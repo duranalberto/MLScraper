@@ -33,6 +33,7 @@
 #   query: seller-filtered search text for generated search routes
 #   page: documented page key or page label
 #   category: legacy alias for page
+#   talla: "26.5 cm" and/or "27 cm"; only with page zapatos_hombre, without query
 #
 # Palacio de Hierro structured search fields (optional)
 #   url: explicit URL bypass for unmodeled route or filter shapes

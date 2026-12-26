@@ -13,8 +13,8 @@ afterEach(() => {
   cleanup()
 })
 
-// `FeedCard` fetches a link-preview image via `usePreviewImage` (which hits
-// the real Microlink API over `fetch`, not through the mocked API server).
+// `FeedCard` fetches a link-preview image via `usePreviewImage` (which calls
+// `GET /api/articles/{article_id}/preview`).
 // None of these tests care about preview-image rendering (that's covered by
 // `FeedCard.test.tsx`), so stub it out to a deterministic "no preview" result
 // for every article, keeping these tests network-free and synchronous.
@@ -212,7 +212,7 @@ describe('Job page pagination', () => {
   })
 })
 
-describe('Job page live feed (Task D4)', () => {
+describe('Job page live feed', () => {
   // Must match useJobStream's buildStreamUrl for JOB.search_id (7) against
   // vite.config.ts's test VITE_API_BASE_URL ('http://localhost').
   const STREAM_URL = `ws://localhost/api/jobs/${JOB.search_id}/stream`

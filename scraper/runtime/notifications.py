@@ -8,10 +8,10 @@ two complementary patterns:
    $O(1)$ time without waiting for network I/O. A background consumer task
    drains the queue asynchronously.
 2. **Observer Pattern (`NotificationObserver`)**: Once a raw event satisfies
-   domain notification rules (non-initial new listing or $\\ge 14\\%$ price
-   drop), ``NotificationDispatcher`` fans out an immutable
-   ``NotificationEvent`` concurrently to all registered observers (e.g.,
-   Telegram, and future Slack/Discord/Webhook observers).
+   the resolved system -> store -> job notification rule (new items from a
+   search's first run never qualify), ``NotificationDispatcher`` fans out an
+   immutable ``NotificationEvent`` concurrently to all registered observers
+   (e.g., Telegram, and future Slack/Discord/Webhook observers).
 """
 
 from __future__ import annotations

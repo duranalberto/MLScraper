@@ -19,6 +19,7 @@ Scheduled multi-store e-commerce scraper wrapped by a FastAPI HTTP/WebSocket API
 - **Job Registry & Configs:** Register providers through `scraper/jobs/factories.py` (`DEFAULT_FACTORIES`) and `scraper/jobs/registry.py` (`build_motors`). Keep config filenames aligned (`config/jobs.yaml`, `config/motors.yaml`, `config/scrapper.yaml`, `config/notifications.yaml`, `config/scheduling.yaml`).
 - **Docstrings:** Follow Google-style docstrings (`CONTRIBUTING.md#documentation-and-docstrings`) on public modules, classes, methods, parsers, fetchers, factories, persistence, notifications, and orchestration. Do not add docstring lint enforcement until the existing public API is documented.
 - **Verification & Docs:** Run `python -m unittest discover -v` after behavior changes. For docs-only changes, verify links and command names. Update docs whenever setup, config, provider interfaces, or operational expectations change.
+- **Task Sizing & TDD:** Classify every task first: `Trivial` → direct check only; `Standard` → Red-Green-Refactor TDD via `tdd-workflow`; `Complex` (multi-layer, schema, or shared-contract changes) → gated 4-Agent Pipeline via `dev-pipeline`. Never weaken or skip assertions to force a pass.
 - **Dev Container Boundary:** Run all Python, Playwright, and MySQL/MariaDB commands exclusively inside the Dev Container (`compose.yaml` + `.devcontainer/devcontainer.json`). Never create host `.venv/`/`venv/` or install Python dependencies on the host.
 
 ## Dev Container Workflow
@@ -61,7 +62,7 @@ Read `docs/README.md` first for the full index, then open only the relevant doc:
 ## Context Discipline
 
 - Search selectively with `rg` / `rg --files` (or `fd`).
-- **Never read whole:** `frontend/package-lock.json`, `frontend/node_modules/`, `frontend/dist/`, `.ruff_cache/`, or binary/media assets.
+- **Never read whole:** `frontend/package-lock.json`, `frontend/node_modules/`, `frontend/dist/`, `.ruff_cache/`, `.pipeline/`, or binary/media assets.
 
 ## Implementation Notes
 

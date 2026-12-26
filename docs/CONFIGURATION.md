@@ -67,7 +67,7 @@ rules.
 On-demand URL preview:
 
 ```bash
-python app.py preview-url --provider lv --job-id "PlayStation"
+docker compose exec -T workspace python app.py preview-url --provider lv --job-id "PlayStation"
 ```
 
 This resolves and prints exactly one final job URL from `config/jobs.yaml`
@@ -118,7 +118,7 @@ job override > store override > system default.
 - **Notification rules**: whether a `new_item` or `price_drop` event pushes a
   message to a channel (e.g. Telegram), and under what condition.
 
-System defaults are read once at startup from two new YAML files and are
+System defaults are read once at startup from two YAML files and are
 meant to be edited by whoever operates the service, then deployed/restarted
 like any other config file:
 
@@ -133,19 +133,7 @@ database (`stores`, `searches.schedule_interval_seconds`,
 `store_notification_rules`, `job_notification_rules`; see
 [DATA_MODEL.md](DATA_MODEL.md)) because the website's settings panels read
 and write them live, and a database is the safe place for concurrent writes
-that must persist across restarts. This is why every endpoint below
-`/health` requires a database persistence backend — see [API.md](API.md).
-
-A database is mandatory — there is no file-based fallback. The backend is
-selected by environment variables read in
-`utils/db/models.py::DatabaseConfig.from_env()`: `PERSISTENCE_BACKEND`
-(`auto` | `mysql` | `sqlite`, default `auto`), and for MySQL `DB_HOST`,
-`DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`; for `sqlite`,
-`SQLITE_DB_PATH` (default `:memory:`). `auto` uses MySQL when reachable and
-otherwise raises at startup; set `PERSISTENCE_BACKEND=sqlite` for a
-local/test database instead of relying on a reachable MySQL server. The API
-endpoints still return `503` rather than crashing when the database becomes
-unreachable mid-run — see [API.md](API.md).
+that must persist across restarts.
 
 All three levels are resolved by `shared/settings/resolver.py::SettingsResolver`,
 which both the scheduler (`scraper/runtime/orchestrator.py`) and the API read
@@ -158,6 +146,26 @@ but never ping Telegram) are simply `mode: off` for that job's `new_item`
 rule — the live WebSocket feed (`/api/jobs/{search_id}/stream`) always shows
 every scrape result regardless of notification rules; `mode` only controls
 whether a channel message is sent.
+
+## Environment Variables
+
+The app reads these from the process environment. It does not load `.env` files;
+`compose.yaml` sets the `DB_*` values for the Dev Container, and `.env.example`
+lists the defaults for reference.
+
+- `HOST`, `PORT`: web server bind address (default `0.0.0.0:8000`).
+- `PERSISTENCE_BACKEND`, `DB_*`, `SQLITE_DB_PATH`: database selection, below.
+
+A database is mandatory — there is no file-based fallback. The backend is
+selected by environment variables read in
+`utils/db/models.py::DatabaseConfig.from_env()`: `PERSISTENCE_BACKEND`
+(`auto` | `mysql` | `sqlite`, default `auto`), and for MySQL `DB_HOST`,
+`DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`; for `sqlite`,
+`SQLITE_DB_PATH` (default `:memory:`, which is lost when the process exits).
+Both `auto` and `mysql` need a reachable MySQL/MariaDB server: the app fails at
+startup without one. Set `PERSISTENCE_BACKEND=sqlite` for a local/test database
+instead. See [API.md](API.md) for how the API behaves if the database becomes
+unreachable mid-run.
 
 ## Telegram
 

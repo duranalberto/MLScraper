@@ -47,7 +47,7 @@ describe('routing', () => {
   })
 
   it('deep-links to the Article page and resolves :articleId', async () => {
-    // Article.tsx (Task D6) fetches GET /api/articles/:articleId itself;
+    // Article.tsx fetches GET /api/articles/:articleId itself;
     // mock a minimal response so the route's real page renders rather than
     // staying in a loading/error state.
     const article: ArticleDetailOut = {

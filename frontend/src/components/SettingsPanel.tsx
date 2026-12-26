@@ -1,5 +1,5 @@
 /**
- * SettingsPanel — Radix Dialog wrapper around `<SettingsForm/>` (Task C1).
+ * SettingsPanel — Radix Dialog wrapper around `<SettingsForm/>`.
  *
  * One implementation, two presentations: the same `Dialog.Content` element
  * carries both the mobile (full-screen) and desktop (`md:` right-side

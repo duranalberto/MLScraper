@@ -451,7 +451,7 @@ class Motor(ABC):
         Enrich the article dump with motor-level context for notifications.
 
         ``job_id`` and ``provider`` identify the configured monitor that found
-        the article; neither value belongs in stored product JSON.
+        the article; neither value belongs in the stored product record.
         """
         payload = article.dump()
         payload["job_id"] = self.job_id

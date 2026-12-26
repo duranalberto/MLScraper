@@ -20,14 +20,17 @@ the following tables:
    (such as Liverpool's encrypted seller-filtered URL segments).
 9. ``stores``: One row per canonical store/provider key, holding the
    store-level schedule override (NULL inherits the system YAML default).
-10. ``store_notification_rules`` / ``job_notification_rules``: Store- and
-    job-level notification rule overrides (mode, threshold, channel config)
-    resolved by :class:`shared.settings.resolver.SettingsResolver`.
+10. ``store_notification_rules``: Store-level notification rule overrides (mode,
+    threshold, channel config) resolved by
+    :class:`shared.settings.resolver.SettingsResolver`.
+11. ``job_notification_rules``: Same shape, scoped to one search.
 
 Split across submodules by responsibility:
 
 - :mod:`utils.db.schema`: DDL and :func:`normalize_provider_key`.
 - :mod:`utils.db.models`: DTOs and the :class:`PersistenceBackend` contract.
+- :mod:`utils.db.dialect`: SQL differences between MySQL and SQLite.
+- :mod:`utils.db.relational_backend`: persistence logic shared by both backends.
 - :mod:`utils.db.mysql_backend` / :mod:`utils.db.sqlite_backend`: the two
   concrete relational backends.
 - :mod:`utils.db.registry`: process-wide active-backend resolution.

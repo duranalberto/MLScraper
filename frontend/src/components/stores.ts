@@ -3,8 +3,8 @@ export interface StoreNavEntry {
   displayName: string
 }
 
-// Hardcoded for now (Task B1 scope is the shell/chrome only); a later task
-// will fetch the live store list from the API instead.
+// Static list used by the navigation, command palette, and breadcrumbs. Keep it
+// in step with `STORE_DISPLAY_NAMES` in `shared/stores.py`.
 export const KNOWN_STORES: StoreNavEntry[] = [
   { storeKey: 'az', displayName: 'Amazon' },
   { storeKey: 'ml', displayName: 'Mercado Libre' },

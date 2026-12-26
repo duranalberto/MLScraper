@@ -1,6 +1,6 @@
 import { defineConfig, devices } from '@playwright/test'
 
-// E2E click-through suite (Task E2). Everything the app talks to (REST +
+// E2E click-through suite. Everything the app talks to (REST +
 // the job stream WebSocket) is mocked at the browser level in the spec
 // itself via `page.route` / `page.routeWebSocket`, so this config only needs
 // to boot the real Vite dev server and point the browser at it — no backend

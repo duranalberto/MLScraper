@@ -24,9 +24,7 @@ function hasCrumb(handle: unknown): handle is BreadcrumbHandle {
  * - Store: "Home / {Store}"
  * - Job: "Home / {Store} / {Job}"
  * - Article: "Home / Article" (articles aren't nested under a store in the
- *   URL, so there's no store/job segment to show; a later task may add a
- *   richer trail once article pages know which job/store they were reached
- *   from).
+ *   URL, so there's no store/job segment to show).
  */
 export default function Breadcrumb() {
   const matches = useMatches()

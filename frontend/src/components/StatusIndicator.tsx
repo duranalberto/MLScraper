@@ -4,7 +4,7 @@ import clsx from 'clsx'
  * Status vocabularies used across the app (mirrors the backend contracts):
  *
  * - `kind="job"` — a job/search run's health, from `JobOut.last_status`
- *   (`scraper/api/schemas.py`, `utils/db.py`). Backend values are
+ *   (`scraper/api/schemas.py`, `utils/db/schema.py`). Backend values are
  *   `"ok" | "incomplete" | "blocked"`, and the field is nullable, so an
  *   absent/unrecognized value renders as `"unknown"`.
  * - `kind="article"` — the lifecycle status shared by stores, jobs, and

@@ -23,7 +23,7 @@ import { normalizeWsMessage } from '../lib/normalizeWsMessage'
 import { formatScheduleInterval } from '../lib/formatScheduleInterval'
 
 /**
- * Job detail page (Task D3).
+ * Job detail page.
  *
  * ## Route param vs. API path param (job_id vs. search_id)
  *
@@ -39,23 +39,22 @@ import { formatScheduleInterval } from '../lib/formatScheduleInterval'
  * returns `JobOut[]` with both fields) and matching on `job_id`. Every
  * subsequent job query is gated on that resolved numeric id.
  *
- * ## TanStack Query key structure (for Task D4 — WebSocket splice-in)
+ * ## TanStack Query key structure
  *
  * - `['storeJobs', storeKey]` — the `job_id` -> `search_id` resolution list.
  * - `['job', searchId]` — `JobDetailOut` (header, settings-panel `initial`).
  * - `['jobResults', searchId]` — the `useInfiniteQuery` over
  *   `ArticlesPageOut` pages, keyed ONLY by `searchId` (no cursor/limit in the
  *   key — TanStack Query's infinite-query cache stores all fetched pages
- *   under this one key as `{ pages, pageParams }`). Task D4 should target
- *   `['jobResults', searchId]` with `queryClient.setQueryData` to splice a
- *   live WebSocket update into the first page's `items`, or
- *   `invalidateQueries` to refetch.
+ *   under this one key as `{ pages, pageParams }`). The live feed splices
+ *   WebSocket updates into the first page's `items` through
+ *   `queryClient.setQueryData`.
  */
 
 const RESULTS_PAGE_LIMIT = 50
 
 // Batches live-arrival announcements into a single aria-live message rather
-// than announcing every WebSocket message individually (Task D4).
+// than announcing every WebSocket message individually.
 const ANNOUNCEMENT_BATCH_WINDOW_MS = 750
 
 const CONNECTION_META: Record<JobStreamState, { label: string; dotClassName: string }> = {
@@ -141,7 +140,7 @@ export default function Job() {
     [resultsQuery.data],
   )
 
-  // --- Live feed splice-in (Task D4) ---------------------------------------
+  // --- Live feed splice-in -------------------------------------------------
   const [announcement, setAnnouncement] = useState('')
   const pendingArrivalsRef = useRef(0)
   const announcementTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)

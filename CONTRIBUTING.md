@@ -5,18 +5,19 @@ the existing provider/motor structure.
 
 ## Setup
 
-For VS Code dev container development, rebuild and reopen the repository in the
-container. The dev container image includes runtime dependencies, developer
-tools, Playwright Chromium, and a Zsh terminal configured with Oh My Zsh,
-Powerlevel10k, `zsh-autosuggestions`, and `zsh-syntax-highlighting`.
+Develop inside the Dev Container: use "Reopen in Container" in VS Code, or start
+the stack from the host with `docker compose up -d`. The image already includes
+the runtime dependencies, developer tools, and Playwright Chromium. After
+changing `requirements.txt` or `requirements-dev.txt`, rebuild it:
 
 ```bash
-python -m pip install -r requirements.txt
-python -m pip install -r requirements-dev.txt
-python -m playwright install --only-shell --with-deps chromium
+docker compose up -d --build
 ```
 
 ## Tests and Checks
+
+Run these in a Dev Container terminal, or prefix each one with
+`docker compose exec -T workspace` from the host.
 
 Run the regression suite:
 
@@ -24,7 +25,7 @@ Run the regression suite:
 python -m unittest discover -v
 ```
 
-Run optional developer checks:
+Run the developer checks:
 
 ```bash
 pyright
@@ -32,6 +33,8 @@ ruff check .
 black --check .
 pre-commit run --all-files
 ```
+
+For UI changes, run the checks in [frontend/README.md](frontend/README.md#checks).
 
 ## Style
 
@@ -55,7 +58,7 @@ Required docstrings:
 - Public modules that define important behavior.
 - Public classes.
 - Public functions and methods.
-- Abstract methods and provider contracts such as `Motor.scrape_page`.
+- Abstract methods and provider contracts such as `PageScrapeStrategy.parse_page`.
 - Factory, loader, parser, fetcher, persistence, notification, and orchestration
   functions whose behavior is not obvious from the name.
 
@@ -74,12 +77,12 @@ Use these Google-style sections when relevant:
 - `Args:` for non-obvious parameters.
 - `Returns:` for returned values, including tuple meanings.
 - `Raises:` only for exceptions intentionally raised by the function.
-- `Side Effects:` for file writes, network calls, Telegram sends, mutation of
+- `Side Effects:` for database writes, network calls, Telegram sends, mutation of
   streams, or scheduler state.
 - `Notes:` for scraper-specific assumptions such as expected HTML shape,
   pagination behavior, retry semantics, or config precedence.
 
-For async functions, mention awaited network, file, scheduler, or notification
+For async functions, mention awaited network, database, scheduler, or notification
 side effects when relevant. For provider parsers, document the expected input
 shape and returned item fields. For functions that swallow errors and return
 fallback values, document the fallback behavior instead of listing a `Raises:`
@@ -88,26 +91,23 @@ section.
 Example:
 
 ```python
-def scrape_page(self, body: dict) -> tuple[list[dict], str | None]:
+def parse_page(self, content: str, url: str, *, job_id: str = "") -> PageScrapeResult:
     """Parse a provider search page into product records and pagination state.
 
     Args:
-        body: Mapping with ``content`` containing the fetched HTML and ``url``
-            containing the current page URL.
+        content: Fetched HTML of the listing page.
+        url: Current page URL, used to resolve product and pagination links.
+        job_id: Optional job identifier used in diagnostic log messages.
 
     Returns:
-        A tuple of ``(items, next_url)``. Each item must include
-        ``identifier``, ``title``, and ``price``. ``next_url`` is ``None`` when
-        there are no more pages.
-
-    Raises:
-        ValueError: If the page contains a known provider payload but the
-            payload is malformed.
+        A :class:`PageScrapeResult`. Each item must include ``identifier``,
+        ``title``, and ``price``. ``next_url`` is ``None`` when there are no
+        more pages.
 
     Notes:
-        Return an empty item list only when the page is genuinely empty. Blocked,
-        gated, or incomplete pages should be reported through the provider's
-        existing blocked-page behavior so reconciliation is not triggered.
+        Return an empty item list only when the page is genuinely empty. Report
+        blocked or gated pages through ``blocked_reason`` and unparseable pages
+        through ``incomplete_reason`` so reconciliation is not triggered.
     """
 ```
 

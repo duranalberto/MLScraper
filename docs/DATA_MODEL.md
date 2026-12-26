@@ -10,27 +10,31 @@ file-based fallback.
 1. **Store-Global Canonical Catalog (`ProviderCatalog` in `shared/articles/catalog.py`)**:
    - Each store (`az`, `lv`, `ml`, `ph`) maintains a single Identity Map of
      canonical `Article` instances keyed by `(provider, identifier)` and backed
-     by the `articles` table in MySQL.
+     by the `articles` table.
    - All `Motor` searches within the same store hold references to the exact
      same canonical `Article` objects in RAM, preventing cross-search price or
      title divergence.
 2. **Search-Scoped Membership (`Stream`s in `shared/articles/stream.py`)**:
    - Each `Motor` maintains fast indexed in-memory `active`, `on_hold`, and
      `finished` streams for its specific search query, backed by the
-     `search_articles` join table in MySQL.
+     `search_articles` join table.
 
 ---
 
 ## 2. Relational Database Schema (11 Tables)
 
-The relational schema is defined in `utils/db/schema.py` (`MYSQL_SCHEMA_DDL`):
+The relational schema is defined in `utils/db/schema.py` (`MYSQL_SCHEMA_DDL` and
+`SQLITE_SCHEMA_DDL`). `ensure_schema` in each backend adds the columns that were
+introduced later: `searches.schedule_interval_seconds`,
+`articles.preview_image_url`, and `articles.preview_checked_at`.
 
 1. **`articles`**: Store-global canonical products keyed by `UNIQUE (provider, identifier)`.
    - Tracks `title`, `price`, `initial_price`, `lowest_price` (`+ lowest_price_at`),
      `highest_price` (`+ highest_price_at`), `url`, store-global `status`
      (`active | on_hold | finished`), `hold_misses`, `created_at`, `last_updated`,
-     `last_fetched_epoch` (monotonic stale-page guard), and `version` (optimistic
-     concurrency counter).
+     `last_fetched_epoch` (monotonic stale-page guard), `version` (optimistic
+     concurrency counter), and the cached preview image (`preview_image_url`,
+     `preview_checked_at`).
 2. **`article_history`**: Price and title change history rows linked via
    `article_id` (`recorded_at`, `title`, `price`).
 3. **`article_status_history`**: Store-global lifecycle transitions (`active` /
@@ -105,3 +109,6 @@ store-global `articles.status` is computed from all enabled searches
    in at least one enabled search.
 3. **`finished`**: Product has reached `finished` across all enabled searches
    that ever tracked it.
+
+When every search that tracked a product is disabled, the same rules apply to
+those disabled searches instead.

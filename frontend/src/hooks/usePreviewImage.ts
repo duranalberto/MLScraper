@@ -8,10 +8,9 @@ export interface UsePreviewImageResult {
   isError: boolean
 }
 
-/** Our own backend endpoint already caches the preview server-side, so there's no
- * need for the aggressive client-side staleTime the old Microlink-backed hook used
- * to avoid hammering a rate-limited third-party API. A short staleTime still avoids
- * needless refetches on every remount within the same browsing session. */
+/** Our own backend endpoint already caches the preview server-side, so a short
+ * staleTime is enough to avoid needless refetches on every remount within the
+ * same browsing session. */
 const STALE_TIME_MS = 5 * 60 * 1000
 
 async function fetchPreviewImage(articleId: number): Promise<string | null> {
@@ -31,7 +30,7 @@ async function fetchPreviewImage(articleId: number): Promise<string | null> {
  * thing -- "no image to show" -- so a single boolean keeps the hook's
  * surface small instead of asking callers to distinguish a degraded-but-not
  * -erroneous "no image" state from a hard failure they'd handle identically
- * anyway. This mirrors the semantics the old Microlink-based hook used.
+ * anyway.
  */
 export function usePreviewImage(articleId: number): UsePreviewImageResult {
   const { data, isLoading, isError } = useQuery({

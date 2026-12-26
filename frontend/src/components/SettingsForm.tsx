@@ -1,6 +1,6 @@
 /**
  * SettingsForm — edits the schedule-interval override and notification rules
- * for either a store or a job (Task C1).
+ * for either a store or a job.
  *
  * Schedule override semantics (matches `scraper/api/routers/stores.py` /
  * `jobs.py`, which key off `model_fields_set`):

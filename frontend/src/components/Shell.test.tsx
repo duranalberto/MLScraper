@@ -78,7 +78,7 @@ describe('Shell', () => {
     expect(screen.queryByRole('dialog', { name: 'Navigation' })).not.toBeInTheDocument()
   })
 
-  it('renders a command palette trigger button (integration point for Task B2)', () => {
+  it('renders a command palette trigger button', () => {
     renderShellAt('/')
     const triggers = screen.getAllByTestId('command-palette-trigger')
     expect(triggers.length).toBeGreaterThan(0)

@@ -66,7 +66,7 @@ function mockStoreEndpoints(options: {
   )
 }
 
-/** Job.tsx (Task D3) resolves job_id -> search_id via listJobsForStore, then
+/** Job.tsx resolves job_id -> search_id via listJobsForStore, then
  * fetches job detail + results; mock those too so navigating there doesn't
  * leave unhandled MSW requests. */
 function mockJobDetailEndpoints(job: JobOut) {

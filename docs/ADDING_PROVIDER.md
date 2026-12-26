@@ -1,7 +1,7 @@
 # Adding a Provider
 
-Follow the existing factory-map and motor pattern. Keep provider-specific parsing
-inside the new provider package, and split parser helpers there when a provider
+Follow the existing factory-map, motor, and page-strategy pattern. Keep
+provider-specific parsing inside the new provider package, and split parser helpers there when a provider
 needs multiple parsing modes or pagination helpers.
 
 ## Steps
@@ -9,36 +9,52 @@ needs multiple parsing modes or pagination helpers.
 1. Create a provider package under `provider/<provider_name>/`.
 2. Add a motor class that subclasses `shared.scraping.motor.Motor`.
 3. Set `PROVIDER_KEY` on the motor.
-4. Implement `scrape_page(self, body)` and return `(items, next_url)`.
+4. Implement `PageScrapeStrategy.parse_page` (`shared/scraping/page_strategy.py`)
+   in the provider's `parser.py` and set it as the motor's `PAGE_STRATEGY`.
 5. Add a factory function to `scraper/jobs/factories.py` and key it by the
    provider's short key in `DEFAULT_FACTORIES`. Factory signatures must
    include `job_id`, `url`, and `query`.
 6. Add any enum coercion needed by YAML jobs to `_PROVIDER_FIELD_COERCERS` in
    `scraper/jobs/loader.py`.
-7. Add default or provider-specific policy in `config/motors.yaml`.
-8. Add a safe example job to `config/jobs.yaml.example`.
-9. Add parser and configuration tests in `tests/`.
-10. Update `README.md` and `docs/CONFIGURATION.md` if the public setup changes.
+7. Register the store key where stores are listed:
+   - `STORE_DISPLAY_NAMES` in `shared/stores.py` (API store list).
+   - `PROVIDER_STORAGE_PREFIX_TO_KEY` in `utils/db/schema.py` (storage-path
+     prefix to key).
+   - `_PROVIDER_NAMES` in `utils/telegram.py` (message labels).
+   - `register_url_previewer` in `scraper/runtime/url_preview.py`
+     (`preview-url` command).
+   - `KNOWN_STORES` in `frontend/src/components/stores.ts` (web UI navigation).
+8. Add default or provider-specific policy in `config/motors.yaml`, and an
+   interval in `config/scheduling.yaml` if the default does not fit.
+9. Add a safe example job to `config/jobs.yaml.example`.
+10. Add parser and configuration tests in `tests/`.
+11. Add a provider guide under `docs/`, link it from `docs/README.md` and
+    `README.md`, and update `docs/CONFIGURATION.md` with the new job fields.
 
 Provider packages should use purpose-specific helper modules such as
 `parser.py`, `urls.py`, `options.py`, or `selectors.py`. Do not add shared
 scraper logic or generic provider root modules under `provider/`.
 
-## Motor Contract
+## Page Strategy Contract
 
-`scrape_page` receives:
+`Motor` fetches each page and calls the strategy:
 
 ```python
-{"content": html, "url": current_url}
+def parse_page(self, content: str, url: str, *, job_id: str = "") -> PageScrapeResult: ...
 ```
 
 It should return:
 
 ```python
-([{"identifier": "...", "title": "...", "price": 123.45, "url": "..."}], next_url)
+PageScrapeResult(
+    items=[{"identifier": "...", "title": "...", "price": 123.45, "url": "..."}],
+    next_url=next_url,
+)
 ```
 
-`next_url` should be `None` when there is no next page.
+`next_url` should be `None` when there is no next page. Set `blocked_reason` when
+the page is an anti-bot or login gate, and `incomplete_reason` when the expected
+results are missing, so items are not wrongly marked as gone.
 
 Required item fields:
 
@@ -91,5 +107,5 @@ At minimum, add tests for:
 Run:
 
 ```bash
-python -m unittest discover -v
+docker compose exec -T workspace python -m unittest discover -v
 ```

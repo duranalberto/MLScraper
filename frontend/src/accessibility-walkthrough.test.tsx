@@ -9,15 +9,14 @@ import { routeObjects } from './routes'
 import type { JobDetailOut, JobOut, StoreDetailOut, StoreOut } from './api/types'
 
 /**
- * Task E1 deliverable #2: a single, scripted, keyboard-only walkthrough of
- * the app's primary navigation path (Home -> Store -> Job -> open/close
- * Settings), with no mouse events anywhere in the test.
+ * A single, scripted, keyboard-only walkthrough of the app's primary
+ * navigation path (Home -> Store -> Job -> open/close Settings), with no mouse
+ * events anywhere in the test.
  *
  * Why this isn't driven by `@testing-library/user-event`: that package is
  * not among this project's devDependencies (only `@testing-library/react`
- * is), and the task instructions say not to `npm install` anything new. So
- * every step below is built from `fireEvent.keyDown`/`fireEvent.keyUp` plus
- * direct DOM focus calls:
+ * is). So every step below is built from `fireEvent.keyDown`/`fireEvent.keyUp`
+ * plus direct DOM focus calls:
  *
  * - "Tab to X" is simulated by calling `x.focus()` directly (jsdom does not
  *   implement the browser's own Tab focus-order traversal the way a real
@@ -112,7 +111,7 @@ function renderApp() {
   )
 }
 
-describe('keyboard-only walkthrough (Task E1)', () => {
+describe('keyboard-only walkthrough', () => {
   // Job.tsx's JobLiveFeed opens a WebSocket as soon as it mounts; stub the
   // global WebSocket with mock-socket so that connects cleanly instead of
   // trying (and failing) to reach a real server, same approach Job.test.tsx
