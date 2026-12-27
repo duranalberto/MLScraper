@@ -3,7 +3,7 @@ FROM python:3.14.5-slim
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    TZ=America/Los_Angeles \
+    TZ=America/Mexico_City \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     HISTFILE=/commandhistory/.zsh_history
 

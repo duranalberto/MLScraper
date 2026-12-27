@@ -16,6 +16,17 @@ Personal Zsh themes and plugins are not baked into the Dockerfile; inject them
 via VS Code User Dotfiles while persistent shell history is preserved in
 `/commandhistory`.
 
+### Time Zone
+
+The `workspace` container runs in Mexico City time (`TZ` in
+`.devcontainer/Dockerfile`), and the app saves times in that local time, without
+a zone. Records saved before 2026-12-27 are in Los Angeles time, 1-2 hours
+earlier, and were not converted. Store pauses are saved as Unix time, so the
+time zone does not affect them.
+
+On the first start after that change, earlier runs look 1-2 hours older than
+they are, so some jobs can run early once.
+
 ## Running the App
 
 The `workspace` container starts idle. Dependencies and Playwright Chromium are
