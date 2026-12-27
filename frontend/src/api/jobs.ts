@@ -1,3 +1,4 @@
+import type { ResultsAvailability, ResultsSort } from '../lib/resultsView'
 import { apiGet, apiPatch } from './client'
 import type { ArticlesPageOut, JobDetailOut, JobOut, SettingsIn } from './types'
 
@@ -22,6 +23,8 @@ export function updateJobSettings(
 export interface GetJobResultsOptions {
   cursor?: string | null
   limit?: number
+  sort?: ResultsSort
+  availability?: ResultsAvailability
 }
 
 /** GET /api/jobs/{search_id}/results */
@@ -32,6 +35,8 @@ export function getJobResults(
   return apiGet<ArticlesPageOut>(`/api/jobs/${searchId}/results`, {
     cursor: options.cursor,
     limit: options.limit,
+    sort: options.sort,
+    availability: options.availability,
   })
 }
 

@@ -112,4 +112,75 @@ describe('normalizeWsMessage', () => {
     expect(normalizeWsMessage({}, SEARCH_ID)).toBeNull()
     expect(normalizeWsMessage({ price: 'not a number' }, SEARCH_ID)).toBeNull()
   })
+
+  const entry = (price?: number | string) => ({
+    datetime: '2026-11-19T09:00:00',
+    ...(price === undefined ? { title: 'Old title' } : { price }),
+  })
+  const update = (history: unknown, price = 449.99) =>
+    normalizeWsMessage({ ...PRICE_UPDATE_RAW, price, history }, SEARCH_ID)
+
+  it('reads the old price, change and trend from the history', () => {
+    expect(update([entry(499.99)])).toMatchObject({
+      previous_price: 499.99,
+      percent_change: -10,
+      price_trend: [499.99, 449.99],
+    })
+  })
+
+  it('takes the newest priced entry and reads string prices as numbers', () => {
+    expect(update([entry(), entry('1,499.50'), entry('1600')], 1199.6)).toMatchObject({
+      previous_price: 1499.5,
+      percent_change: -20,
+      price_trend: [1600, 1499.5, 1199.6],
+    })
+  })
+
+  it('ignores malformed history entries', () => {
+    const history = [null, 'x', 7, {}, entry(''), entry('n/a'), { price: null }, entry(499.99)]
+    expect(update(history)).toMatchObject({
+      previous_price: 499.99,
+      price_trend: [499.99, 449.99],
+    })
+    expect(update('not a list')).toMatchObject({ previous_price: null, price_trend: [449.99] })
+  })
+
+  it('skips zero prices and merges equal neighbors in the trend', () => {
+    // Newest first, so the current price repeats the newest recorded one.
+    const history = [449.99, 0, 500, 500, -1, 600].map(entry)
+    expect(update(history)).toMatchObject({
+      previous_price: 449.99,
+      percent_change: 0,
+      price_trend: [600, 500, 449.99],
+    })
+  })
+
+  it('reports no percentage when the old price is 0', () => {
+    expect(update([entry(0), entry(500)])).toMatchObject({
+      previous_price: 0,
+      percent_change: null,
+      price_trend: [500, 449.99],
+    })
+  })
+
+  it('builds the trend from the newest 12 prices and keeps 12 points', () => {
+    const history = Array.from({ length: 20 }, (_, i) => entry(100 + i))
+    expect(update(history, 50)?.price_trend).toEqual([
+      110, 109, 108, 107, 106, 105, 104, 103, 102, 101, 100, 50,
+    ])
+    // A zero uses up one of the 12, as in the API.
+    history[0] = entry(0)
+    expect(update(history, 50)?.price_trend).toEqual([
+      111, 110, 109, 108, 107, 106, 105, 104, 103, 102, 101, 50,
+    ])
+  })
+
+  it.each([
+    [80, 75, -6.2],
+    [80, 65, -18.8],
+    [80, 85, 6.2],
+    [300, 200, -33.3],
+  ])('rounds the change from %d to %d like the API', (old, price, percent) => {
+    expect(update([entry(old)], price)?.percent_change).toBe(percent)
+  })
 })

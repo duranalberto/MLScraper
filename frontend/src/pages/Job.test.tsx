@@ -1,11 +1,12 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { focusManager, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { http, HttpResponse } from 'msw'
 import { Server, WebSocket as MockWebSocket } from 'mock-socket'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { axe } from 'vitest-axe'
 import { server } from '../test/server'
+import { usePreviewImage } from '../hooks/usePreviewImage'
 import { routeObjects } from '../routes'
 import type { ArticleSummaryOut, JobDetailOut, JobOut } from '../api/types'
 
@@ -24,8 +25,8 @@ vi.mock('../hooks/usePreviewImage', () => ({
 
 // jsdom has no IntersectionObserver implementation (see the default stub in
 // `src/test/setup.ts`). Job.tsx's scroll-triggered pagination creates a new
-// observer (via a `useEffect`) every time the sentinel ref or the callback's
-// dependencies (`hasNextPage`/`isFetchingNextPage`/`fetchNextPage`) change, so
+// observer (via a `useEffect`) every time the sentinel or the callback's
+// dependencies (`hasNextPage`/`isFetching`/`isError`/`fetchNextPage`) change, so
 // this stub captures every constructed instance's callback; tests drive
 // pagination by invoking the *latest* captured callback with a fake
 // intersecting entry, simulating the sentinel scrolling into view.
@@ -50,6 +51,11 @@ class MockIntersectionObserver implements IntersectionObserver {
     return []
   }
 }
+
+// An announcement waits out the 750 ms batching window on a real timer, so its
+// waits get more than the default 1000 ms, and their tests more than 5000 ms.
+const ANNOUNCEMENT_WAIT = { timeout: 3000 }
+const ANNOUNCEMENT_TEST_TIMEOUT = 10_000
 
 function triggerSentinelIntersection() {
   const callback = intersectionCallbacks.at(-1)
@@ -122,15 +128,14 @@ function makeArticle(index: number): ArticleSummaryOut {
   }
 }
 
-function renderJobAt(path: string) {
+function renderJobAt(path: string, queryClient = new QueryClient()) {
   const router = createMemoryRouter(routeObjects, { initialEntries: [path] })
-  const queryClient = new QueryClient()
   const { container } = render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
-  return { container }
+  return { container, router }
 }
 
 describe('Job page pagination', () => {
@@ -347,7 +352,7 @@ describe('Job page live feed', () => {
     // (b) the batched announcement shows a single-arrival message.
     await waitFor(() => {
       expect(screen.getByRole('status')).toHaveTextContent('1 new result')
-    })
+    }, ANNOUNCEMENT_WAIT)
 
     // (c) an update to an EXISTING article_id updates that row in place
     // instead of adding a duplicate.
@@ -379,5 +384,592 @@ describe('Job page live feed', () => {
       .map((el) => el.textContent)
     expect(rendered).toHaveLength(3)
     expect(new Set(rendered).size).toBe(3)
+  }, ANNOUNCEMENT_TEST_TIMEOUT)
+
+  it('ignores live messages in other orders', async () => {
+    server.use(
+      http.get('http://localhost/api/stores/:storeKey/jobs', () => HttpResponse.json([JOB])),
+      http.get('http://localhost/api/jobs/:searchId', () => HttpResponse.json(JOB_DETAIL)),
+      http.get('http://localhost/api/jobs/:searchId/results', () =>
+        HttpResponse.json({ items: [makeArticle(0)], next_cursor: null }),
+      ),
+    )
+
+    renderJobAt('/stores/ml/jobs/xbox-series-x?sort=price_asc')
+
+    await screen.findByText('Article 0')
+    await waitFor(() => expect(wsServer.clients()).toHaveLength(1))
+    act(() => {
+      for (const [articleId, price] of [
+        [999, 12.5],
+        [0, 42],
+      ]) {
+        wsServer.clients()[0].send(
+          JSON.stringify({
+            broadcast_type: 'new_element',
+            identifier: `item-${articleId}`,
+            title: `Article ${articleId}`,
+            price,
+            url: `https://example.test/item-${articleId}`,
+            datetime: '2026-11-19T12:00:00',
+            status: 'active',
+            job_id: JOB.job_id,
+            provider: JOB.provider,
+            article_id: articleId,
+            search_id: JOB.search_id,
+            is_initial_scrape: false,
+          }),
+        )
+      }
+    })
+    // mock-socket delivers on a timer; let it run before asserting nothing changed.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+
+    expect(screen.getAllByRole('article')).toHaveLength(1)
+    expect(screen.getByText('$100.00 MXN')).toBeInTheDocument()
+  })
+})
+
+describe('Job page sort and availability', () => {
+  const JOB_PATH = '/stores/ml/jobs/xbox-series-x'
+  let wsServer: Server
+
+  // A mock socket keeps the live feed off the network; only the live-update tests send on it.
+  beforeEach(() => {
+    vi.stubGlobal('WebSocket', MockWebSocket)
+    wsServer = new Server(`ws://localhost/api/jobs/${JOB.search_id}/stream`, { mock: false })
+  })
+
+  afterEach(() => {
+    wsServer.stop()
+  })
+
+  type Page = { items: ArticleSummaryOut[]; next_cursor: string | null }
+
+  /** Serves the job and records the query of every results request. */
+  function mockResults(respond: (params: URLSearchParams) => Page | Response | Promise<Page | Response>) {
+    const requests: string[] = []
+    server.use(
+      http.get('http://localhost/api/stores/:storeKey/jobs', () => HttpResponse.json([JOB])),
+      http.get('http://localhost/api/jobs/:searchId', () => HttpResponse.json(JOB_DETAIL)),
+      http.get('http://localhost/api/jobs/:searchId/results', async ({ request }) => {
+        const params = new URL(request.url).searchParams
+        requests.push(params.toString())
+        const result = await respond(params)
+        return result instanceof Response ? result : HttpResponse.json(result)
+      }),
+    )
+    return requests
+  }
+
+  const onePage = (...ids: number[]): Page => ({ items: ids.map(makeArticle), next_cursor: null })
+
+  const sortSelect = () => screen.getByRole('combobox', { name: 'Sort by' })
+
+  it('opens on recent and available, then re-sorts from the first page keeping the controls', async () => {
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const requests = mockResults(async (params) => {
+      if (params.get('sort') === 'recent') return { items: [makeArticle(1)], next_cursor: 'c1' }
+      await gate
+      return onePage(2)
+    })
+    const { router } = renderJobAt(`${JOB_PATH}?ref=mail`)
+
+    await screen.findByText('Article 1')
+    expect(requests).toEqual(['limit=50&sort=recent&availability=available'])
+
+    const select = sortSelect()
+    select.focus()
+    fireEvent.change(select, { target: { value: 'drop' } })
+
+    await waitFor(() => expect(requests).toHaveLength(2))
+    expect(requests[1]).toBe('limit=50&sort=drop&availability=available')
+    expect(router.state.location.search).toBe('?ref=mail&sort=drop')
+    expect(router.state.historyAction).toBe('REPLACE')
+    expect(screen.queryByText('Article 1')).not.toBeInTheDocument()
+    expect(sortSelect()).toBe(select)
+    expect(select).toHaveFocus()
+    expect(screen.getByRole('group', { name: 'Availability' })).toBeInTheDocument()
+
+    release()
+    await screen.findByText('Article 2')
+    expect(select).toHaveFocus()
+  })
+
+  it('requests exactly the view in the link', async () => {
+    const requests = mockResults(() => onePage(1))
+    renderJobAt(`${JOB_PATH}?sort=price_asc&availability=all`)
+
+    await screen.findByText('Article 1')
+    expect(requests).toEqual(['limit=50&sort=price_asc&availability=all'])
+    expect(sortSelect()).toHaveValue('price_asc')
+    expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('uses the defaults, without an error, for unknown values in the link', async () => {
+    const requests = mockResults(() => onePage(1))
+    renderJobAt(`${JOB_PATH}?sort=bogus&availability=sold`)
+
+    await screen.findByText('Article 1')
+    expect(requests).toEqual(['limit=50&sort=recent&availability=available'])
+  })
+
+  it('shows a product repeated across pages once, from the earlier page', async () => {
+    mockResults((params) =>
+      params.get('cursor') === null
+        ? { items: [makeArticle(5), makeArticle(6)], next_cursor: 'c1' }
+        : { items: [{ ...makeArticle(5), title: 'Later copy' }, makeArticle(7)], next_cursor: null },
+    )
+    renderJobAt(JOB_PATH)
+
+    await screen.findByText('Article 5')
+    triggerSentinelIntersection()
+    await screen.findByText('Article 7')
+
+    expect(screen.getAllByRole('article')).toHaveLength(3)
+    expect(screen.getByText('Article 5')).toBeInTheDocument()
+    expect(screen.queryByText('Later copy')).not.toBeInTheDocument()
+  })
+
+  it('offers "Show all" for an empty available list, keeping the sort and the focus', async () => {
+    const requests = mockResults(() => onePage())
+    const { router } = renderJobAt(`${JOB_PATH}?sort=drop`)
+
+    expect(await screen.findByText('No available products')).toBeInTheDocument()
+    const showAll = screen.getByRole('button', { name: 'Show all' })
+    showAll.focus()
+    fireEvent.click(showAll)
+
+    expect(await screen.findByText('No results yet')).toBeInTheDocument()
+    expect(screen.getByText("This job hasn't found any articles yet.")).toBeInTheDocument()
+    expect(requests.at(-1)).toBe('limit=50&sort=drop&availability=all')
+    expect(router.state.location.search).toBe('?sort=drop&availability=all')
+    expect(screen.getByRole('button', { name: 'All' })).toHaveFocus()
+    expect(sortSelect()).toHaveValue('drop')
+  })
+
+  it.each([
+    ['recent', false],
+    ['drop', true],
+    ['price_asc', true],
+    ['price_desc', true],
+  ])('asks for cached previews only, in %s order: %s', async (sort, cachedOnly) => {
+    vi.mocked(usePreviewImage).mockClear()
+    mockResults(() => onePage(1))
+    renderJobAt(`${JOB_PATH}?sort=${sort}`)
+
+    await screen.findByText('Article 1')
+    expect(usePreviewImage).toHaveBeenLastCalledWith(1, { cachedOnly })
+  })
+
+  it('shows a failed request as an error and retries from the first page', async () => {
+    let failing = true
+    const requests = mockResults(() =>
+      failing ? HttpResponse.json({ detail: 'boom' }, { status: 500 }) : onePage(1),
+    )
+    renderJobAt(JOB_PATH, new QueryClient({ defaultOptions: { queries: { retry: false } } }))
+
+    expect(await screen.findByText("Couldn't load results")).toBeInTheDocument()
+    expect(screen.queryByText('No available products')).not.toBeInTheDocument()
+    expect(sortSelect()).toBeInTheDocument()
+
+    failing = false
+    const retry = screen.getByRole('button', { name: 'Retry' })
+    retry.focus()
+    fireEvent.click(retry)
+
+    await screen.findByText('Article 1')
+    expect(requests).toHaveLength(2)
+    expect(sortSelect()).toHaveFocus()
+    expect(screen.queryByText("Couldn't load results")).not.toBeInTheDocument()
+  })
+
+  it('stops loading more after a failed page and retries from the first page', async () => {
+    let expired = true
+    const requests = mockResults((params) => {
+      if (params.get('cursor') === null) return { items: [makeArticle(1)], next_cursor: 'c1' }
+      return expired
+        ? HttpResponse.json({ detail: 'This page link has expired.' }, { status: 400 })
+        : onePage(2)
+    })
+    renderJobAt(JOB_PATH, new QueryClient({ defaultOptions: { queries: { retry: false } } }))
+
+    await screen.findByText('Article 1')
+    triggerSentinelIntersection()
+    expect(await screen.findByText("Couldn't load results")).toBeInTheDocument()
+    expect(screen.getByText('Article 1')).toBeInTheDocument()
+
+    triggerSentinelIntersection()
+    // Give a wrongly sent request time to reach the mock server.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(requests).toHaveLength(2)
+
+    expired = false
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(requests).toHaveLength(3))
+    expect(requests[2]).toBe('limit=50&sort=recent&availability=available')
+    expect(screen.queryByText("Couldn't load results")).not.toBeInTheDocument()
+  })
+
+  it('hides the error and loads no more while refetching after a failed page', async () => {
+    let refetching = false
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const requests = mockResults(async (params) => {
+      if (params.get('cursor') !== null) {
+        return HttpResponse.json({ detail: 'This page link has expired.' }, { status: 400 })
+      }
+      if (refetching) await gate
+      return { items: [makeArticle(1)], next_cursor: 'c1' }
+    })
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    renderJobAt(JOB_PATH, queryClient)
+
+    await screen.findByText('Article 1')
+    triggerSentinelIntersection()
+    await screen.findByText("Couldn't load results")
+
+    // The same full refetch a window focus or a return to this view starts.
+    refetching = true
+    act(() => {
+      void queryClient.refetchQueries({ queryKey: ['jobResults'] })
+    })
+    await waitFor(() => expect(requests).toHaveLength(3))
+    await waitFor(() =>
+      expect(screen.queryByText("Couldn't load results")).not.toBeInTheDocument(),
+    )
+    triggerSentinelIntersection()
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(requests).toHaveLength(3)
+    expect(queryClient.isFetching({ queryKey: ['jobResults'] })).toBe(1)
+
+    release()
+    await waitFor(() => expect(queryClient.isFetching({ queryKey: ['jobResults'] })).toBe(0))
+    expect(screen.queryByText("Couldn't load results")).not.toBeInTheDocument()
+  })
+
+  it('loads more when the results arrive before the job detail', async () => {
+    const requests = mockResults((params) =>
+      params.get('cursor') === null
+        ? { items: [makeArticle(1)], next_cursor: 'c1' }
+        : onePage(2),
+    )
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    server.use(
+      http.get('http://localhost/api/jobs/:searchId', async () => {
+        await gate
+        return HttpResponse.json(JOB_DETAIL)
+      }),
+    )
+    const queryClient = new QueryClient()
+    renderJobAt(JOB_PATH, queryClient)
+
+    const resultsKey = ['jobResults', JOB.search_id, 'recent', 'available']
+    await waitFor(() => expect(queryClient.getQueryData(resultsKey)).toBeDefined())
+    expect(screen.queryByText('Article 1')).not.toBeInTheDocument()
+
+    release()
+    await screen.findByText('Article 1')
+    triggerSentinelIntersection()
+
+    await screen.findByText('Article 2')
+    expect(requests).toHaveLength(2)
+  })
+
+  async function sendLive(articleId: number, fields: Record<string, unknown> = {}) {
+    await waitFor(() => expect(wsServer.clients()).toHaveLength(1))
+    act(() => {
+      wsServer.clients()[0].send(
+        JSON.stringify({
+          broadcast_type: 'is_updated',
+          identifier: `item-${articleId}`,
+          title: `Article ${articleId}`,
+          price: 80,
+          url: `https://example.test/item-${articleId}`,
+          datetime: '2026-11-19T12:00:00',
+          status: 'active',
+          article_id: articleId,
+          search_id: JOB.search_id,
+          history: [{ datetime: '2026-11-18T12:00:00', price: 100 }],
+          ...fields,
+        }),
+      )
+    })
+    // mock-socket delivers on a timer.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+  }
+
+  const titles = () =>
+    screen.getAllByRole('article').map((card) => within(card).getByRole('heading').textContent)
+
+  const announcement = () => screen.getAllByRole('status')[0]
+
+  const updatesButton = () => screen.queryByRole('button', { name: /updates?, refresh$/ })
+
+  const noRetry = () => new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+  it('keeps a changed card in place and shows its old price and percentage', async () => {
+    mockResults(() => onePage(1, 2, 3))
+    renderJobAt(JOB_PATH)
+    await screen.findByText('Article 2')
+
+    await sendLive(2)
+
+    expect(titles()).toEqual(['Article 1', 'Article 2', 'Article 3'])
+    const card = screen.getAllByRole('article')[1]
+    expect(card).toHaveTextContent('$100.00 MXN')
+    expect(card).toHaveTextContent('$80.00 MXN')
+    expect(card).toHaveTextContent('20%')
+    expect(updatesButton()).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['available', ['Article 2']],
+    ['all', ['Article 9', 'Article 1', 'Article 2']],
+  ])('handles finished products with availability=%s', async (availability, expected) => {
+    mockResults(() => onePage(1, 2))
+    renderJobAt(`${JOB_PATH}?availability=${availability}`)
+    await screen.findByText('Article 1')
+
+    await sendLive(1, { status: 'finished' })
+    await sendLive(9, { status: 'finished' })
+
+    expect(titles()).toEqual(expected)
+  })
+
+  it('keeps a listed product that goes on hold in the available list', async () => {
+    mockResults(() => onePage(1))
+    renderJobAt(JOB_PATH)
+    await screen.findByText('Article 1')
+
+    await sendLive(1, { status: 'on_hold' })
+
+    expect(screen.getByRole('article')).toHaveTextContent('$80.00 MXN')
+  })
+
+  it('counts changed products in other orders and reloads the first page on request', async () => {
+    const requests = mockResults((params) =>
+      params.get('cursor') === null ? { items: [makeArticle(1)], next_cursor: 'c1' } : onePage(2),
+    )
+    renderJobAt(`${JOB_PATH}?sort=drop`)
+    await screen.findByText('Article 1')
+    triggerSentinelIntersection()
+    await screen.findByText('Article 2')
+
+    await sendLive(1)
+    expect(screen.getByRole('button', { name: '1 update, refresh' })).toBeInTheDocument()
+    await waitFor(
+      () => expect(announcement()).toHaveTextContent('1 update available'),
+      ANNOUNCEMENT_WAIT,
+    )
+    await sendLive(9)
+    await sendLive(9, { price: 70 })
+
+    expect(titles()).toEqual(['Article 1', 'Article 2'])
+    expect(screen.getByText('$101.00 MXN')).toBeInTheDocument()
+    await waitFor(
+      () => expect(announcement()).toHaveTextContent('2 updates available'),
+      ANNOUNCEMENT_WAIT,
+    )
+    expect(requests).toHaveLength(2)
+
+    const refresh = screen.getByRole('button', { name: '2 updates, refresh' })
+    refresh.focus()
+    fireEvent.click(refresh)
+
+    expect(updatesButton()).not.toBeInTheDocument()
+    expect(sortSelect()).toHaveFocus()
+    expect(announcement()).toBeEmptyDOMElement()
+    await screen.findByText('Article 1')
+    expect(requests).toHaveLength(3)
+    expect(requests[2]).toBe('limit=50&sort=drop&availability=available')
+    expect(titles()).toEqual(['Article 1'])
+  }, ANNOUNCEMENT_TEST_TIMEOUT)
+
+  it('removes a product that finished in another order and ignores unlisted ones', async () => {
+    mockResults(() => onePage(1, 2))
+    renderJobAt(`${JOB_PATH}?sort=price_asc`)
+    await screen.findByText('Article 1')
+
+    await sendLive(9, { status: 'finished' })
+    expect(updatesButton()).not.toBeInTheDocument()
+    await sendLive(1, { status: 'finished' })
+
+    expect(titles()).toEqual(['Article 2'])
+    expect(screen.getByRole('button', { name: '1 update, refresh' })).toBeInTheDocument()
+  })
+
+  it('clears the count on a new view and reloads a sorted view on return', async () => {
+    let release = () => {}
+    let gate = Promise.resolve()
+    const requests = mockResults(async (params) => {
+      await gate
+      return onePage(params.get('sort') === 'drop' ? 1 : 2)
+    })
+    renderJobAt(`${JOB_PATH}?sort=drop`)
+    await screen.findByText('Article 1')
+    await sendLive(9)
+    expect(updatesButton()).toBeInTheDocument()
+
+    fireEvent.change(sortSelect(), { target: { value: 'price_asc' } })
+    await screen.findByText('Article 2')
+    expect(updatesButton()).not.toBeInTheDocument()
+
+    gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    fireEvent.change(sortSelect(), { target: { value: 'drop' } })
+    await waitFor(() => expect(requests).toHaveLength(3))
+    expect(screen.queryByRole('article')).not.toBeInTheDocument()
+    expect(updatesButton()).not.toBeInTheDocument()
+
+    release()
+    await screen.findByText('Article 1')
+  })
+
+  /** Loads a first page with more to come, then makes the refetch of it fail. */
+  async function failRefresh() {
+    let failing = false
+    const requests = mockResults((params) => {
+      if (failing) return HttpResponse.json({ detail: 'boom' }, { status: 500 })
+      return params.get('cursor') === null
+        ? { items: [makeArticle(1)], next_cursor: 'c1' }
+        : onePage(2)
+    })
+    const queryClient = noRetry()
+    renderJobAt(JOB_PATH, queryClient)
+    await screen.findByText('Article 1')
+
+    failing = true
+    await act(() => queryClient.refetchQueries({ queryKey: ['jobResults'] }))
+    await screen.findByText("Couldn't load results")
+    failing = false
+    return requests
+  }
+
+  async function expectNoAutomaticLoad(requests: string[]) {
+    triggerSentinelIntersection()
+    // Give a wrongly sent request time to reach the mock server.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(requests).toHaveLength(2)
+    expect(screen.getByText("Couldn't load results")).toBeInTheDocument()
+  }
+
+  it('loads no more by itself after a failed refresh', async () => {
+    const requests = await failRefresh()
+
+    await expectNoAutomaticLoad(requests)
+  })
+
+  it('keeps a failed refresh reported while live updates arrive', async () => {
+    const requests = await failRefresh()
+
+    await sendLive(1)
+
+    expect(screen.getByRole('article')).toHaveTextContent('$80.00 MXN')
+    await expectNoAutomaticLoad(requests)
+  })
+
+  /** Leaves and returns to the window, then drops and regains the connection. */
+  async function returnToPage(signal: 'focus' | 'reconnect') {
+    const manager =
+      signal === 'focus'
+        ? (value: boolean) => focusManager.setFocused(value)
+        : (value: boolean) => onlineManager.setOnline(value)
+    act(() => {
+      manager(false)
+      manager(true)
+    })
+    // Give a refetch time to reach the mock server.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+  }
+
+  describe('returning to the page', () => {
+    afterEach(() => {
+      focusManager.setFocused(undefined)
+      onlineManager.setOnline(true)
+    })
+
+    it.each(['focus', 'reconnect'] as const)('refetches the recent order on %s', async (signal) => {
+      const requests = mockResults(() => onePage(1))
+      renderJobAt(JOB_PATH)
+      await screen.findByText('Article 1')
+
+      await returnToPage(signal)
+
+      expect(requests).toHaveLength(2)
+    })
+
+    it.each([
+      ['drop', 'focus'],
+      ['drop', 'reconnect'],
+      ['price_asc', 'focus'],
+      ['price_desc', 'focus'],
+    ] as const)('keeps the %s order still on %s', async (sort, signal) => {
+      const requests = mockResults(() => onePage(1))
+      renderJobAt(`${JOB_PATH}?sort=${sort}`)
+      await screen.findByText('Article 1')
+      await sendLive(9)
+
+      await returnToPage(signal)
+
+      expect(requests).toHaveLength(1)
+      expect(screen.getByRole('button', { name: '1 update, refresh' })).toBeInTheDocument()
+    })
+  })
+
+  it('loads the next page when live removals empty the loaded ones', async () => {
+    const requests = mockResults((params) =>
+      params.get('cursor') === null ? { items: [makeArticle(1)], next_cursor: 'c1' } : onePage(2),
+    )
+    renderJobAt(JOB_PATH)
+    await screen.findByText('Article 1')
+
+    await sendLive(1, { status: 'finished' })
+
+    expect(screen.queryByRole('article')).not.toBeInTheDocument()
+    expect(screen.queryByText('No available products')).not.toBeInTheDocument()
+    expect(screen.queryByText("You've reached the end")).not.toBeInTheDocument()
+    triggerSentinelIntersection()
+    await screen.findByText('Article 2')
+    expect(requests).toHaveLength(2)
+
+    await sendLive(2, { status: 'finished' })
+    expect(screen.getByText('No available products')).toBeInTheDocument()
+  })
+
+  it('reports a failed refresh, without loading more, when removals empty the list', async () => {
+    const requests = await failRefresh()
+
+    await sendLive(1, { status: 'finished' })
+
+    expect(screen.queryByRole('article')).not.toBeInTheDocument()
+    expect(screen.queryByText('No available products')).not.toBeInTheDocument()
+    expect(screen.getByText("Couldn't load results")).toBeInTheDocument()
+    // Without a sentinel there is nothing for scrolling to trigger.
+    triggerSentinelIntersection()
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(requests).toHaveLength(2)
+  })
+
+  it('drops unannounced arrivals when the view changes', async () => {
+    mockResults(() => onePage(1))
+    renderJobAt(JOB_PATH)
+    await screen.findByText('Article 1')
+    await sendLive(9)
+
+    fireEvent.change(sortSelect(), { target: { value: 'drop' } })
+    // Past the batching window.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 1000)))
+
+    expect(announcement()).toBeEmptyDOMElement()
   })
 })

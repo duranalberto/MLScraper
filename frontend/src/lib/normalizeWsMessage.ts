@@ -1,5 +1,35 @@
 import type { ArticleSummaryOut } from '../api/types'
 
+const PRICE_TREND_POINTS = 12
+
+/** The priced entries of a message's history, newest first. */
+function recordedPrices(history: unknown): number[] {
+  if (!Array.isArray(history)) return []
+  return history.flatMap((entry: unknown) => {
+    const price = (entry as { price?: unknown } | null)?.price
+    // Stored prices can be strings such as "1,499.50".
+    const text = typeof price === 'string' ? price.replaceAll(',', '').trim() : ''
+    const value = typeof price === 'number' ? price : text ? Number(text) : NaN
+    return Number.isFinite(value) ? [value] : []
+  })
+}
+
+/** One decimal, with exact ties going to the even digit like Python's `round`. */
+function roundPercent(value: number): number {
+  // The only exact ties a binary number can hold are x.25 and x.75.
+  const isTie = Number.isInteger(value * 4) && !Number.isInteger(value * 2)
+  if (!isTie) return Number(value.toFixed(1))
+  const below = Math.floor(value * 10)
+  return (below % 2 === 0 ? below : below + 1) / 10
+}
+
+function priceTrend(oldPrices: number[], price: number): number[] {
+  const recent = oldPrices.slice(0, PRICE_TREND_POINTS).reverse()
+  return [...recent.filter((old) => old > 0), price]
+    .filter((point, index, points) => point !== points[index - 1])
+    .slice(-PRICE_TREND_POINTS)
+}
+
 /**
  * Pure mapper from a raw, already-JSON-parsed WebSocket payload (as
  * broadcast by `Scrapper._broadcast` -> `JobStreamHub.publish` in
@@ -40,10 +70,11 @@ import type { ArticleSummaryOut } from '../api/types'
  * existing `article_id` is the caller's concern when splicing into the cache,
  * not this function's).
  *
- * There is NO `previous_price` or `percent_change` field on a live message
- * — the orchestrator's broadcast path does not compute those — so they are
- * only carried through if present, and otherwise come back `null`. Don't
- * fabricate them.
+ * A live message has no `previous_price`, `percent_change` or `price_trend`,
+ * so they are worked out from its `history` (old prices, newest first) by the
+ * same rules as the results endpoint (`scraper/api/routers/jobs.py`); values
+ * sent explicitly win. The backend leaves `history` out only when the article
+ * has no recorded change, so a missing one means there is no old price.
  *
  * `datetime` is the single timestamp a live message carries for the
  * article's last-seen moment; it populates BOTH `first_seen_at` and
@@ -79,8 +110,15 @@ export function normalizeWsMessage(raw: unknown, searchId: number): ArticleSumma
   if (typeof datetime !== 'string') return null
   if (typeof article_id !== 'number' || !Number.isFinite(article_id)) return null
 
-  const previousPrice = typeof data.previous_price === 'number' ? data.previous_price : null
-  const percentChange = typeof data.percent_change === 'number' ? data.percent_change : null
+  const oldPrices = recordedPrices(data.history)
+  const previousPrice =
+    typeof data.previous_price === 'number' ? data.previous_price : (oldPrices[0] ?? null)
+  const percentChange =
+    typeof data.percent_change === 'number'
+      ? data.percent_change
+      : previousPrice
+        ? roundPercent(((price - previousPrice) / previousPrice) * 100)
+        : null
 
   return {
     article_id,
@@ -93,6 +131,6 @@ export function normalizeWsMessage(raw: unknown, searchId: number): ArticleSumma
     last_seen_at: datetime,
     previous_price: previousPrice,
     percent_change: percentChange,
-    price_trend: [price],
+    price_trend: priceTrend(oldPrices, price),
   }
 }

@@ -150,6 +150,18 @@ describe('getJobResults', () => {
     expect(receivedUrl?.searchParams.get('limit')).toBe('10')
   })
 
+  it('sends the sort and availability query params', async () => {
+    let receivedUrl: URL | undefined
+    server.use(
+      http.get('http://localhost/api/jobs/1/results', ({ request }) => {
+        receivedUrl = new URL(request.url)
+        return HttpResponse.json(ARTICLES_PAGE)
+      }),
+    )
+    await getJobResults(1, { sort: 'price_asc', availability: 'all' })
+    expect(receivedUrl?.search).toBe('?sort=price_asc&availability=all')
+  })
+
   it('throws ApiError with status 404', async () => {
     server.use(
       http.get('http://localhost/api/jobs/999/results', () =>
