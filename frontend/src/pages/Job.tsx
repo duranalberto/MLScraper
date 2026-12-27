@@ -24,6 +24,7 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import { normalizeWsMessage } from '../lib/normalizeWsMessage'
 import { formatCheckTimes } from '../lib/formatCheckTimes'
 import { formatScheduleInterval } from '../lib/formatScheduleInterval'
+import { retryResults } from '../lib/retryResults'
 import { parseResultsView, withResultsView, type ResultsView } from '../lib/resultsView'
 
 /**
@@ -151,6 +152,7 @@ export default function Job() {
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => lastPage.next_cursor,
     enabled: searchId != null,
+    retry: retryResults(queryClient.getDefaultOptions().queries?.retry),
     // Live messages don't move these orders' cards, and only the refresh button
     // should: no refetch on return to the page, and no cached copy to go stale.
     ...(sort !== 'recent' && {

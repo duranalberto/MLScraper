@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FeedCard } from './FeedCard'
 import type { ArticleSummaryOut } from '../api/types'
 import { usePreviewImage } from '../hooks/usePreviewImage'
+import { axe } from 'vitest-axe'
 
 vi.mock('../hooks/usePreviewImage', () => ({
   usePreviewImage: vi.fn(),
@@ -56,6 +57,29 @@ describe('FeedCard', () => {
     expect(screen.queryByText('No preview')).not.toBeInTheDocument()
   })
 
+  it('gives a new image URL a fresh try after the previous image failed to load', () => {
+    const preview = (imageUrl: string) => ({ imageUrl, isLoading: false, isError: false })
+    mockedUsePreviewImage.mockReturnValue(preview('https://example.com/broken.jpg'))
+    const card = (
+      <MemoryRouter>
+        <FeedCard article={ARTICLE} />
+      </MemoryRouter>
+    )
+    const { rerender } = render(card)
+    fireEvent.error(screen.getByRole('presentation'))
+    expect(screen.getByText('No preview')).toBeInTheDocument()
+
+    mockedUsePreviewImage.mockReturnValue(preview('https://example.com/good.jpg'))
+    rerender(
+      <MemoryRouter>
+        <FeedCard article={{ ...ARTICLE }} />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByRole('presentation')).toHaveAttribute('src', 'https://example.com/good.jpg')
+    expect(screen.queryByText('No preview')).not.toBeInTheDocument()
+  })
+
   it('renders a distinct "No preview" fallback (not the loading skeleton) when the hook reports an error', () => {
     mockedUsePreviewImage.mockReturnValue({
       imageUrl: undefined,
@@ -85,6 +109,46 @@ describe('FeedCard', () => {
 
     expect(screen.getByText('No preview')).toBeInTheDocument()
     expect(screen.queryByRole('presentation')).not.toBeInTheDocument()
+  })
+
+  it('shows the mini price graph beside the price when the trend has two or more prices', () => {
+    mockedUsePreviewImage.mockReturnValue({
+      imageUrl: 'https://example.com/preview.jpg',
+      isLoading: false,
+      isError: false,
+    })
+
+    renderCard({ ...ARTICLE, price: 90, price_trend: [120, 100, 90] })
+
+    expect(
+      screen.getByRole('img', { name: 'Price trend: $120.00 MXN to $90.00 MXN, 3 prices' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('$90.00 MXN')).toBeInTheDocument()
+  })
+
+  it('shows no mini price graph when the trend has a single price', () => {
+    mockedUsePreviewImage.mockReturnValue({
+      imageUrl: 'https://example.com/preview.jpg',
+      isLoading: false,
+      isError: false,
+    })
+
+    renderCard(ARTICLE)
+
+    expect(screen.queryByRole('img')).not.toBeInTheDocument()
+  })
+
+  it('has no accessibility violations with the mini price graph', async () => {
+    mockedUsePreviewImage.mockReturnValue({
+      imageUrl: 'https://example.com/preview.jpg',
+      isLoading: false,
+      isError: false,
+    })
+
+    const { container } = renderCard({ ...ARTICLE, price: 90, price_trend: [120, 100, 90] })
+
+    const results = await axe(container)
+    expect(results).toHaveNoViolations()
   })
 
   it('shows the plain current price with no decoration when previous_price/percent_change are absent', () => {

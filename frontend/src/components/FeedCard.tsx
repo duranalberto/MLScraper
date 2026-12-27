@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import clsx from 'clsx'
 import { usePreviewImage } from '../hooks/usePreviewImage'
 import { formatPrice } from '../lib/formatPrice'
+import { Sparkline } from './Sparkline'
 import { StatusIndicator } from './StatusIndicator'
 import type { ArticleSummaryOut } from '../api/types'
 
@@ -78,9 +79,10 @@ export function FeedCard({ article, cachedPreviewOnly = false }: FeedCardProps) 
   const { imageUrl, isLoading, isError } = usePreviewImage(article.article_id, {
     cachedOnly: cachedPreviewOnly,
   })
-  const [imgFailed, setImgFailed] = useState(false)
+  // Remembers which URL failed, so a different one gets its own try.
+  const [failedUrl, setFailedUrl] = useState<string>()
 
-  const showFallback = isError || !imageUrl || imgFailed
+  const showFallback = isError || !imageUrl || imageUrl === failedUrl
 
   const hasPriceChange =
     article.previous_price != null && article.percent_change != null
@@ -121,7 +123,7 @@ export function FeedCard({ article, cachedPreviewOnly = false }: FeedCardProps) 
             src={imageUrl}
             alt=""
             className="aspect-video w-full object-cover"
-            onError={() => setImgFailed(true)}
+            onError={() => setFailedUrl(imageUrl)}
           />
         )}
       </Link>
@@ -133,18 +135,21 @@ export function FeedCard({ article, cachedPreviewOnly = false }: FeedCardProps) 
           </Link>
         </h3>
 
-        {hasPriceChange ? (
-          <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-base">
-            <span className="text-faint line-through">{formatPrice(article.previous_price as number)}</span>
-            <span className="font-semibold text-fg">{formatPrice(article.price)}</span>
-            <span className={percentChangeClassName}>
-              {percentChangePrefix}
-              {absPercentChange}%
-            </span>
-          </p>
-        ) : (
-          <p className="text-base font-semibold text-fg">{formatPrice(article.price)}</p>
-        )}
+        <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-2">
+          {hasPriceChange ? (
+            <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-base">
+              <span className="text-faint line-through">{formatPrice(article.previous_price as number)}</span>
+              <span className="font-semibold text-fg">{formatPrice(article.price)}</span>
+              <span className={percentChangeClassName}>
+                {percentChangePrefix}
+                {absPercentChange}%
+              </span>
+            </p>
+          ) : (
+            <p className="text-base font-semibold text-fg">{formatPrice(article.price)}</p>
+          )}
+          <Sparkline prices={article.price_trend} />
+        </div>
 
         <StatusIndicator kind="article" status={article.search_status} />
 

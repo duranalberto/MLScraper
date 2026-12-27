@@ -68,8 +68,9 @@ async function request<T>(
   return body as T
 }
 
-export function apiGet<T>(path: string, query?: QueryParams): Promise<T> {
-  return request<T>(path, { method: 'GET' }, query)
+/** Aborting `signal` cancels the request; the promise rejects with an `AbortError`. */
+export function apiGet<T>(path: string, query?: QueryParams, signal?: AbortSignal): Promise<T> {
+  return request<T>(path, { method: 'GET', signal }, query)
 }
 
 export function apiPatch<T>(path: string, body: unknown): Promise<T> {

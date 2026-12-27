@@ -18,8 +18,12 @@ export interface UsePreviewImageOptions {
   cachedOnly?: boolean
 }
 
-async function fetchPreviewImage(articleId: number, cachedOnly: boolean): Promise<string | null> {
-  const { image_url } = await getArticlePreview(articleId, { cachedOnly })
+async function fetchPreviewImage(
+  articleId: number,
+  cachedOnly: boolean,
+  signal: AbortSignal,
+): Promise<string | null> {
+  const { image_url } = await getArticlePreview(articleId, { cachedOnly, signal })
   return image_url
 }
 
@@ -29,6 +33,10 @@ async function fetchPreviewImage(articleId: number, cachedOnly: boolean): Promis
  *
  * With `cachedOnly`, the result is cached under its own query key, so a "no
  * image" answer there never hides an image fetched by the normal query.
+ *
+ * The request is aborted when the last component using it unmounts, so queued
+ * previews never reach the server. Nothing is cached then, and the next mount
+ * requests the image again.
  *
  * `isError` semantics (deliberately a single flag, not a separate
  * `hasImage`): a thrown/rejected request (network failure, 404, etc.) and a
@@ -49,7 +57,7 @@ export function usePreviewImage(
     queryKey: cachedOnly
       ? ['preview-image', articleId, 'cached-only']
       : ['preview-image', articleId],
-    queryFn: () => fetchPreviewImage(articleId, cachedOnly),
+    queryFn: ({ signal }) => fetchPreviewImage(articleId, cachedOnly, signal),
     enabled: Number.isFinite(articleId),
     staleTime: STALE_TIME_MS,
   })

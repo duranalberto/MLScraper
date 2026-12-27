@@ -173,7 +173,7 @@ async function mockReadRoutes(page: import('@playwright/test').Page) {
     fulfillJson(route, jobResultsPage),
   )
   await page.route(`**/api/articles/${ARTICLE_ID}`, (route) => fulfillJson(route, articleDetail))
-  await page.route('**/api/articles/*/preview', (route) => fulfillJson(route, { image_url: null }))
+  await page.route('**/api/articles/*/preview**', (route) => fulfillJson(route, { image_url: null }))
 }
 
 test.describe('Home -> Store -> Job -> Article walkthrough', () => {
@@ -199,6 +199,23 @@ test.describe('Home -> Store -> Job -> Article walkthrough', () => {
     // Job results render from the fixture page.
     await expect(page.getByText('Nintendo Switch OLED')).toBeVisible()
     await expect(page.getByText('$299.99 MXN')).toBeVisible()
+    await expect(
+      page.getByRole('img', { name: 'Price trend: $289.99 MXN to $299.99 MXN, 3 prices' }),
+    ).toBeVisible()
+
+    // Choosing "Biggest drop" re-queries the results with sort=drop.
+    const dropRequest = page.waitForRequest(
+      (request) =>
+        request.url().includes(`/api/jobs/${SEARCH_ID}/results`) &&
+        new URL(request.url()).searchParams.get('sort') === 'drop',
+    )
+    await page.getByLabel('Sort by').selectOption('drop')
+    await expect(page).toHaveURL(/[?&]sort=drop(&|$)/)
+    expect(new URL((await dropRequest).url()).searchParams.get('sort')).toBe('drop')
+    await expect(page.getByText('Nintendo Switch OLED')).toBeVisible()
+    await expect(
+      page.getByRole('img', { name: 'Price trend: $289.99 MXN to $299.99 MXN, 3 prices' }),
+    ).toBeVisible()
 
     // The Job/FeedCard row only links out to the article's external `url`
     // (see `ArticleRow` in `src/pages/Job.tsx`) — there's no in-app link to

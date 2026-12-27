@@ -587,6 +587,17 @@ describe('Job page sort and availability', () => {
     expect(screen.queryByText("Couldn't load results")).not.toBeInTheDocument()
   })
 
+  it.each([
+    [400, 1],
+    [500, 4],
+  ])('requests results that fail with %s %s times', async (status, times) => {
+    const requests = mockResults(() => HttpResponse.json({ detail: 'boom' }, { status }))
+    renderJobAt(JOB_PATH, new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } }))
+
+    expect(await screen.findByText("Couldn't load results")).toBeInTheDocument()
+    expect(requests).toHaveLength(times)
+  })
+
   it('stops loading more after a failed page and retries from the first page', async () => {
     let expired = true
     const requests = mockResults((params) => {
@@ -728,6 +739,11 @@ describe('Job page sort and availability', () => {
     expect(card).toHaveTextContent('$100.00 MXN')
     expect(card).toHaveTextContent('$80.00 MXN')
     expect(card).toHaveTextContent('20%')
+    expect(
+      within(card).getByRole('img', {
+        name: 'Price trend: $100.00 MXN to $80.00 MXN, 2 prices',
+      }),
+    ).toBeInTheDocument()
     expect(updatesButton()).not.toBeInTheDocument()
   })
 
