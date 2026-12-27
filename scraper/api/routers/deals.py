@@ -61,6 +61,7 @@ def list_deals(
                 price=price,
                 old_price=old_price,
                 percent_below=round((old_price - price) / old_price * 100, 1),
+                last_seen_at=str(row["last_seen_at"]),
             )
         )
     return deals

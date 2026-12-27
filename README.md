@@ -38,8 +38,8 @@ sends Telegram messages when
 - **Web UI (React SPA):** `http://localhost:8000`, when the bundle in
   `frontend/dist/` has been built (see [frontend/README.md](frontend/README.md))
 - **Health endpoint:** `GET http://localhost:8000/health`
-- **API & live feed:** `/api/stores`, `/api/jobs`, `/api/articles` (see
-  [docs/API.md](docs/API.md))
+- **API & live feed:** `/api/stores`, `/api/jobs`, `/api/articles`,
+  `/api/deals` (see [docs/API.md](docs/API.md))
 
 Generate one configured job URL on demand (without running scraper loops):
 

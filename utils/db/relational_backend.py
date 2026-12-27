@@ -93,6 +93,11 @@ _DEAL_SOURCES: dict[DealKind, tuple[str, str, str]] = {
     "lowest": ("a.highest_price", "", "a.price <= a.lowest_price"),
 }
 
+# Where an article is active in a search that is turned on.
+_ACTIVE_MEMBERSHIPS = """FROM search_articles sa
+    JOIN searches s ON s.id = sa.search_id
+    WHERE sa.article_id = a.id AND sa.status = 'active' AND s.is_enabled = 1"""
+
 # Highest prices above this are placeholders, not real prices.
 _MAX_DEAL_PRICE = 1_000_000
 
@@ -722,8 +727,9 @@ class RelationalPersistenceBackend(ABC):
             limit: Maximum number of rows.
 
         Returns:
-            Rows with ``article_id``, ``provider``, ``title``, ``price`` and
-            ``old_price``.
+            Rows with ``article_id``, ``provider``, ``title``, ``price``,
+            ``old_price`` and ``last_seen_at`` (the newest among the enabled
+            searches where the product is active).
         """
         self.ensure_schema()
         p = self._dialect.placeholder
@@ -733,11 +739,7 @@ class RelationalPersistenceBackend(ABC):
         old_cents = f"ROUND({old_price} * 100)"
         where = [
             "a.status = 'active'",
-            """EXISTS (
-                SELECT 1 FROM search_articles sa
-                JOIN searches s ON s.id = sa.search_id
-                WHERE sa.article_id = a.id AND sa.status = 'active' AND s.is_enabled = 1
-            )""",
+            f"EXISTS (SELECT 1 {_ACTIVE_MEMBERSHIPS})",
             "a.price > 0",
             f"a.highest_price <= {p}",
             f"{old_price} > a.price",
@@ -756,7 +758,8 @@ class RelationalPersistenceBackend(ABC):
             cursor.execute(
                 f"""
                 SELECT a.id AS article_id, a.provider, a.title, a.price,
-                       {old_price} AS old_price
+                       {old_price} AS old_price,
+                       (SELECT MAX(sa.last_seen_at) {_ACTIVE_MEMBERSHIPS}) AS last_seen_at
                 FROM articles a
                 {join}
                 WHERE {" AND ".join(where)}

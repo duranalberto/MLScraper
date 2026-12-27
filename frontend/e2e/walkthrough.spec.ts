@@ -2,6 +2,7 @@ import { test, expect, type Route, type WebSocketRoute } from '@playwright/test'
 import type {
   ArticleDetailOut,
   ArticlesPageOut,
+  DealOut,
   JobDetailOut,
   JobOut,
   StoreDetailOut,
@@ -159,6 +160,18 @@ const articleDetail: ArticleDetailOut = {
   ],
 }
 
+const deals: DealOut[] = [
+  {
+    article_id: ARTICLE_ID,
+    provider: STORE_KEY,
+    title: 'Nintendo Switch OLED',
+    price: 299.99,
+    old_price: 579.99,
+    percent_below: 48.3,
+    last_seen_at: '2026-11-18 10:00:00',
+  },
+]
+
 async function fulfillJson(route: Route, body: unknown, status = 200) {
   await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
 }
@@ -166,6 +179,11 @@ async function fulfillJson(route: Route, body: unknown, status = 200) {
 /** Registers the common read-only fixtures shared by the walkthrough flow. */
 async function mockReadRoutes(page: import('@playwright/test').Page) {
   await page.route('**/api/stores', (route) => fulfillJson(route, stores))
+  // Matched by path: a glob would also catch Vite's `/src/api/deals.ts` module.
+  await page.route(
+    (url) => url.pathname === '/api/deals',
+    (route) => fulfillJson(route, deals),
+  )
   await page.route('**/api/stores/az', (route) => fulfillJson(route, storeDetail()))
   await page.route('**/api/stores/az/jobs', (route) => fulfillJson(route, jobsForStore))
   await page.route(`**/api/jobs/${SEARCH_ID}`, (route) => fulfillJson(route, jobDetail()))
@@ -184,6 +202,17 @@ test.describe('Home -> Store -> Job -> Article walkthrough', () => {
 
     await page.goto('/')
     await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible()
+
+    // One deal, then the other view asks the server for it.
+    const deal = page.getByRole('link', { name: /Nintendo Switch OLED/ })
+    await expect(deal).toHaveAttribute('href', `/articles/${ARTICLE_ID}`)
+    await expect(deal).toContainText('48.3% off')
+    const lowestRequest = page.waitForRequest(
+      (request) => new URL(request.url()).searchParams.get('kind') === 'lowest',
+    )
+    await page.getByRole('button', { name: 'Lowest prices' }).click()
+    expect(new URL((await lowestRequest).url()).pathname).toBe('/api/deals')
+    await expect(deal).toContainText('48.3% below its highest')
 
     // Home -> Store (NavRail also has an "Amazon" link, so scope to the
     // StoreCard grid by its heading-bearing link).

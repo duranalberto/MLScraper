@@ -12,7 +12,7 @@ from app import app
 from shared.config.job_rules import JobRule
 from shared.config.scheduling import CheckTimes, SchedulingDefaults
 from shared.settings.resolver import SettingsResolver, set_settings_resolver
-from utils.db import SQLitePersistenceBackend, set_persistence_backend
+from utils.db import SearchArticleState, SQLitePersistenceBackend, set_persistence_backend
 
 
 class ApiTestCase(unittest.TestCase):
@@ -700,6 +700,7 @@ class StoreHealthApiTests(ApiTestCase):
         "job_count",
         "enabled_job_count",
         "blocked_job_count",
+        "incomplete_job_count",
         "last_checked_at",
         "paused_until",
         "pause_covers_all",
@@ -718,6 +719,7 @@ class StoreHealthApiTests(ApiTestCase):
         provider: str = "az",
         last_status: str | None = None,
         synced_at: str = "2026-12-27 05:00:00",
+        blocked_reason: str | None = None,
     ) -> int:
         search_id = self.backend.upsert_search(
             provider=provider, job_id=job_id, storage_path=f"{provider}/{job_id}.json"
@@ -727,7 +729,7 @@ class StoreHealthApiTests(ApiTestCase):
                 search_id=search_id,
                 is_first_run=False,
                 last_status=last_status,
-                blocked_reason=None,
+                blocked_reason=blocked_reason,
                 last_synced_at=synced_at,
                 memberships=[],
             )
@@ -775,6 +777,19 @@ class StoreHealthApiTests(ApiTestCase):
             (body["job_count"], body["enabled_job_count"], body["blocked_job_count"]), (3, 2, 1)
         )
 
+    def test_incomplete_count_leaves_out_served_blocked_and_disabled_searches(self) -> None:
+        self._search("failed", last_status="incomplete")
+        self._search("cooldown", last_status="incomplete", blocked_reason="store_cooldown")
+        self._search("repeated", last_status="incomplete", blocked_reason="repeated_page")
+        self._search("blocked", last_status="blocked", blocked_reason="captcha")
+        self._search("ok", last_status="ok")
+        self._search("off", last_status="incomplete")
+        self._disable_all_but("failed", "cooldown", "repeated", "blocked", "ok")
+
+        body = self.health()
+
+        self.assertEqual((body["incomplete_job_count"], body["blocked_job_count"]), (2, 1))
+
     def test_last_checked_at_is_the_newest_stored_string_of_an_enabled_search(self) -> None:
         self._search("old", last_status="ok", synced_at="2026-12-27 01:00:00.000001")
         self._search("new", last_status="ok", synced_at="2026-12-27 02:00:00.500000")
@@ -791,6 +806,7 @@ class StoreHealthApiTests(ApiTestCase):
                 "job_count": 0,
                 "enabled_job_count": 0,
                 "blocked_job_count": 0,
+                "incomplete_job_count": 0,
                 "last_checked_at": None,
                 "paused_until": None,
                 "pause_covers_all": False,
@@ -848,6 +864,12 @@ class StoreHealthApiTests(ApiTestCase):
         self._pause(self._search("b"), "14:00:00.600")
 
         self.assert_pause(_utc("14:00:01"), True)
+
+    def test_ends_two_seconds_apart_do_not_cover_all(self) -> None:
+        self._pause(self._search("a"), "14:00:00")
+        self._pause(self._search("b"), "14:00:02")
+
+        self.assert_pause(_utc("14:00:02"), False)
 
     def test_ends_on_both_sides_of_a_whole_second_cover_all(self) -> None:
         self._pause(self._search("a"), "14:00:00.900")
@@ -1001,6 +1023,7 @@ class DealsApiTests(ApiTestCase):
                     "price": 2.0,
                     "old_price": 3.0,
                     "percent_below": 33.3,
+                    "last_seen_at": self._ago(days=60),
                 }
             ],
         )
@@ -1084,6 +1107,7 @@ class DealsApiTests(ApiTestCase):
                     "price": 60.0,
                     "old_price": 100.0,
                     "percent_below": 40.0,
+                    "last_seen_at": self._ago(days=60),
                 }
             ],
         )
@@ -1132,6 +1156,42 @@ class DealsApiTests(ApiTestCase):
         for kind in ("drops", "lowest"):
             with self.subTest(kind=kind):
                 self.assertEqual(self._ids(kind=kind), [listed])
+
+    def test_last_seen_is_the_newest_of_the_enabled_searches_where_active(self) -> None:
+        article_id = self._product("seen", 50.0, before=100.0)
+        for job_id, search_status, seen_at in (
+            ("also-on", "active", self._ago(days=3)),
+            ("on-hold-here", "on_hold", self._ago(hours=2)),
+            ("off", "active", self._ago(hours=1)),
+        ):
+            self.backend.flush_search_cycle(
+                search_id=self._search(job_id),
+                is_first_run=False,
+                last_status="ok",
+                blocked_reason=None,
+                last_synced_at=seen_at,
+                memberships=[
+                    SearchArticleState(
+                        search_id=self._search(job_id),
+                        article_id=article_id,
+                        identifier="seen",
+                        status=search_status,
+                        first_seen_at=seen_at,
+                        last_seen_at=seen_at,
+                    )
+                ],
+            )
+        self.backend.mark_unlisted_searches_disabled(
+            {"az/on.json", "az/also-on.json", "az/on-hold-here.json"}
+        )
+
+        for kind in ("drops", "lowest"):
+            with self.subTest(kind=kind):
+                rows = self._deals(kind=kind)
+                self.assertEqual(
+                    [(row["article_id"], row["last_seen_at"]) for row in rows],
+                    [(article_id, self._ago(days=3))],
+                )
 
     def test_store_filter(self) -> None:
         amazon = self._product("amazon", 50.0, before=100.0)

@@ -469,7 +469,8 @@ class PersistenceBackend(Protocol):
         ``drops`` lists products whose latest price change is a drop dated
         ``since`` or later; ``lowest`` ignores ``since`` and lists products at
         their lowest recorded price. Each row has ``article_id``, ``provider``,
-        ``title``, ``price`` and ``old_price``.
+        ``title``, ``price``, ``old_price`` and ``last_seen_at``, the newest
+        among the enabled searches where the product is active.
         """
         ...
 

@@ -31,6 +31,7 @@ toward them, except in `job_count`.
 |---|---|
 | `enabled_job_count` | Enabled jobs. |
 | `blocked_job_count` | Enabled jobs whose `last_status` is `blocked`. |
+| `incomplete_job_count` | Enabled jobs whose `last_status` is `incomplete`, except those stopped by a repeated page (`blocked_reason` `repeated_page`), which the scraper counts as served. A job is never counted here and in `blocked_job_count`. |
 | `last_checked_at` | Newest `last_synced_at` of the enabled jobs, or `null`. It is the stored string, the app's local time without a time zone. |
 | `paused_until` | Latest end of an active block cooldown, of the whole store or of an enabled job, or `null`. UTC with offset, rounded up to a whole second (`2026-12-27T20:09:00+00:00`). |
 | `pause_covers_all` | `true` when every enabled job is paused until `paused_until`, allowing one second between their ends. Also `true` for a store-wide cooldown with no enabled jobs. `false` when `paused_until` is `null`. |
@@ -99,7 +100,7 @@ client-side concern, not something the API enforces.
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/api/deals?kind=drops&days=7&min_percent=5&store=&limit=12` | List of `{article_id, provider, title, price, old_price, percent_below}`, largest percentage first; equal percentages by newest `article_id`. |
+| GET | `/api/deals?kind=drops&days=7&min_percent=5&store=&limit=12` | List of `{article_id, provider, title, price, old_price, percent_below, last_seen_at}`, largest percentage first; equal percentages by newest `article_id`. |
 
 | Parameter | Values |
 |---|---|
@@ -108,6 +109,9 @@ client-side concern, not something the API enforces.
 | `min_percent` | 0-100, default 5. Compared with the unrounded percentage, inclusive. The price must be strictly below `old_price`, also with 0. |
 | `store` | `az`, `ml`, `lv` or `ph`; empty or omitted for all. Any other value returns `400`. |
 | `limit` | 1-50, default 12. |
+
+`last_seen_at` is the newest time the product was seen by an enabled job where it
+is `active`, as stored: the app's local time without a time zone.
 
 `percent_below` is positive, rounded to one decimal. Both kinds list only
 products that are `active` and also `active` in at least one enabled search.

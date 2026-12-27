@@ -50,6 +50,8 @@ export interface StoreOut {
   enabled_job_count?: number
   /** Enabled searches whose last check was blocked. */
   blocked_job_count?: number
+  /** Enabled searches whose last check stopped early without being blocked. */
+  incomplete_job_count?: number
   /** Newest check of an enabled search, without a time zone. */
   last_checked_at?: string | null
   /** End of the latest active pause, UTC with offset. */
@@ -145,4 +147,17 @@ export interface ArticleDetailOut {
   last_updated: string | null
   history: ArticleHistoryEntryOut[]
   appears_in: ArticleAppearsInOut[]
+}
+
+export interface DealOut {
+  article_id: number
+  provider: string
+  title: string
+  price: number
+  /** The price before the drop, or the highest recorded one for `lowest`. */
+  old_price: number
+  /** Positive, one decimal. */
+  percent_below: number
+  /** Newest sighting by an enabled search, without a time zone. */
+  last_seen_at: string
 }

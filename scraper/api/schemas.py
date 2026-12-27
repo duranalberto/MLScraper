@@ -48,6 +48,7 @@ class StoreOut(BaseModel):
     check_timezone: Optional[str] = None
     enabled_job_count: int
     blocked_job_count: int
+    incomplete_job_count: int
     last_checked_at: Optional[str] = None
     paused_until: Optional[str] = None
     pause_covers_all: bool = False
@@ -79,12 +80,21 @@ class JobDetailOut(JobOut):
 
 
 class DealOut(BaseModel):
+    """One deal on the home page.
+
+    ``old_price`` is the price before the drop for ``drops``, and the highest
+    recorded price for ``lowest``. ``last_seen_at`` is the newest time the
+    product was seen by an enabled search where it is active, as stored (local
+    time without a zone).
+    """
+
     article_id: int
     provider: str
     title: str
     price: float
     old_price: float
     percent_below: float
+    last_seen_at: str
 
 
 class ArticleSummaryOut(BaseModel):

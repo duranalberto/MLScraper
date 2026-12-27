@@ -51,7 +51,8 @@ def _health_fields(backend: PersistenceBackend, store_key: str) -> dict[str, Any
 
     Returns:
         The ``job_count``, ``enabled_job_count``, ``blocked_job_count``,
-        ``last_checked_at``, ``paused_until`` and ``pause_covers_all`` fields.
+        ``incomplete_job_count``, ``last_checked_at``, ``paused_until`` and
+        ``pause_covers_all`` fields.
     """
     searches = backend.list_searches_by_provider(store_key)
     enabled = [search for search in searches if search.is_enabled]
@@ -73,6 +74,11 @@ def _health_fields(backend: PersistenceBackend, store_key: str) -> dict[str, Any
         "job_count": len(searches),
         "enabled_job_count": len(enabled),
         "blocked_job_count": sum(search.last_status == "blocked" for search in enabled),
+        # The scraper counts a repeated page as served.
+        "incomplete_job_count": sum(
+            search.last_status == "incomplete" and search.blocked_reason != "repeated_page"
+            for search in enabled
+        ),
         "last_checked_at": max(
             (search.last_synced_at for search in enabled if search.last_synced_at), default=None
         ),

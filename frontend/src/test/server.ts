@@ -4,7 +4,7 @@ import { KNOWN_STORES } from '../components/stores'
 import type { JobDetailOut, StoreDetailOut, StoreOut } from '../api/types'
 
 /**
- * Default handlers for the store/job/results endpoints, derived from the
+ * Default handlers for the store/job/results/deals endpoints, derived from the
  * same hardcoded store list the nav rail uses. These exist so that tests
  * unrelated to a specific page (e.g. routing/Shell/Breadcrumb/CommandPalette
  * tests, which render the full route tree and may navigate into a Store or
@@ -50,6 +50,7 @@ function defaultJobDetail(searchId: number): JobDetailOut {
 }
 
 const defaultHandlers = [
+  http.get('http://localhost/api/deals', () => HttpResponse.json([])),
   http.get('http://localhost/api/stores', () => HttpResponse.json(DEFAULT_STORES)),
   http.get('http://localhost/api/stores/:storeKey', ({ params }) =>
     HttpResponse.json(defaultStoreDetail(params.storeKey as string)),

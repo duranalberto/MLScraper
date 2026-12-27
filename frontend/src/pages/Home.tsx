@@ -2,9 +2,11 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router'
 import { listStores } from '../api/stores'
 import type { StoreOut } from '../api/types'
+import { DealsPanel } from '../components/DealsPanel'
 import { EmptyState } from '../components/EmptyState'
 import { LoadingSkeleton } from '../components/LoadingSkeleton'
 import { StatusIndicator } from '../components/StatusIndicator'
+import { StoreHealth } from '../components/StoreHealth'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import { formatCheckTimes } from '../lib/formatCheckTimes'
 import { formatScheduleInterval } from '../lib/formatScheduleInterval'
@@ -47,6 +49,7 @@ function StoreCard({ store }: { store: StoreOut }) {
           </dd>
         </div>
       </dl>
+      <StoreHealth store={store} />
     </Link>
   )
 }
@@ -106,6 +109,10 @@ export default function Home() {
             ))}
           </div>
         )}
+      </div>
+
+      <div className="mt-8">
+        <DealsPanel />
       </div>
     </div>
   )

@@ -25,8 +25,8 @@ export function parseApiDate(value: string): number {
 }
 
 /** `parseApiDate` that gives `null` for a missing or invalid value. */
-function validDate(value: string | null): number | null {
-  const at = value === null ? NaN : parseApiDate(value)
+export function validDate(value: string | null | undefined): number | null {
+  const at = value === null || value === undefined ? NaN : parseApiDate(value)
   return Number.isNaN(at) ? null : at
 }
 
