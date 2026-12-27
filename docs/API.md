@@ -29,8 +29,18 @@ No endpoint requires authentication. The Dev Container publishes the app on
 | GET | `/api/stores/{store_key}/jobs` | Every job (search) under a store, including those no longer in `config/jobs.yaml`, with `article_count`, the resolved schedule interval (Settings page > `jobs.yaml` `overrides.schedule` > importance level > store), `check_times`, `check_timezone` and `importance` (the job's level name, or `null`) for each. |
 | GET | `/api/jobs/{search_id}` | Job detail: resolved config (merged job -> store -> system), `check_times`, `check_timezone`, `importance`, `is_first_run`, `last_synced_at`, `last_status`, and the resolved `notification_rules`. `404` if the id doesn't exist. |
 | PATCH | `/api/jobs/{search_id}/settings` | Same body shape as the store settings PATCH, scoped to this job. A `schedule_interval_seconds` lower than the store's resolved interval returns `400` with a message naming the minimum, and nothing in the request is written. `null` always clears. |
-| GET | `/api/jobs/{search_id}/results?cursor=&limit=20&sort=recent&availability=all` | Paginated article listing. Each item includes `previous_price` and `percent_change`, `null` when the price never changed. `limit` is 1-100, default 20. See [Sorting, filtering and pages](#sorting-filtering-and-pages) for `sort`, `availability` and `cursor`. |
+| GET | `/api/jobs/{search_id}/results?cursor=&limit=20&sort=recent&availability=all` | Paginated article listing. Each item includes `previous_price` and `percent_change`, `null` when the price never changed, and [`price_trend`](#price-trend). `limit` is 1-100, default 20. See [Sorting, filtering and pages](#sorting-filtering-and-pages) for `sort`, `availability` and `cursor`. |
 | WS | `/api/jobs/{search_id}/stream` | Live feed: every new/updated article for this job is pushed as JSON the moment it's scraped, **regardless of notification rules** — this is what makes a job's notifications "silent" (no Telegram push) without hiding anything from the website. The connection only receives; it ignores anything the client sends. |
+
+### Price trend
+
+`price_trend` holds up to 12 prices, oldest first, ending with the current one.
+It is built from the newest 12 recorded old prices: prices of 0 or less are
+skipped, the current price is added and equal neighbors are merged. An item
+without history has only its current price.
+
+`previous_price` is the newest recorded old price as stored, even when it is 0
+(`percent_change` is then `null`) or equal to the current price.
 
 ### Sorting, filtering and pages
 

@@ -52,26 +52,52 @@ def _job_out(backend: PersistenceBackend, search: SearchRecord) -> JobOut:
     )
 
 
+_PRICE_TREND_POINTS = 12
+
+
 def _previous_price_and_change(
-    backend: PersistenceBackend, article_id: int, price: float
+    old_prices: list[float], price: float
 ) -> tuple[Optional[float], Optional[float]]:
-    """Derive ``(previous_price, percent_change)`` from the article's history.
+    """Derive ``(previous_price, percent_change)`` from the recorded old prices.
 
     ``article_history`` rows record the price as it was *before* each change,
-    so the most recent row with a non-null price is already the observation
-    strictly before the current ``price`` (title-only changes leave ``price``
-    null and are skipped).
+    so the newest one is already the observation strictly before the current
+    ``price``.
+
+    Args:
+        old_prices: Recorded old prices, newest first.
+        price: Current price.
+
+    Returns:
+        Both values ``None`` without history; ``percent_change`` also ``None``
+        when the previous price is 0.
     """
-    for entry in backend.get_article_history(article_id):
-        previous_price = entry.get("price")
-        if previous_price is None:
-            continue
-        previous_price = float(previous_price)
-        if previous_price == 0:
-            return previous_price, None
-        percent_change = round((price - previous_price) / previous_price * 100, 1)
-        return previous_price, percent_change
-    return None, None
+    if not old_prices:
+        return None, None
+    previous_price = old_prices[0]
+    if previous_price == 0:
+        return previous_price, None
+    return previous_price, round((price - previous_price) / previous_price * 100, 1)
+
+
+def _price_trend(old_prices: list[float], price: float) -> list[float]:
+    """Build the price series behind an article's mini graph.
+
+    Old prices of 0 or less are skipped, the current price is added, equal
+    neighbors are merged and the last ``_PRICE_TREND_POINTS`` are kept.
+
+    Args:
+        old_prices: Recorded old prices, newest first.
+        price: Current price.
+
+    Returns:
+        Prices oldest first, ending with the current one.
+    """
+    trend: list[float] = []
+    for point in [*(old for old in reversed(old_prices) if old > 0), price]:
+        if not trend or point != trend[-1]:
+            trend.append(point)
+    return trend[-_PRICE_TREND_POINTS:]
 
 
 def _notification_rules_out(provider: str, search_id: int) -> list[NotificationRuleOut]:
@@ -179,11 +205,15 @@ def get_job_results(
         raise HTTPException(
             status_code=400, detail="This page link has expired. Reload the results."
         ) from exc
+    recent_prices = backend.get_recent_prices(
+        [int(row["article_id"]) for row in rows], limit=_PRICE_TREND_POINTS
+    )
     items = []
     for row in rows:
         article_id = int(row["article_id"])
         price = float(row["price"])
-        previous_price, percent_change = _previous_price_and_change(backend, article_id, price)
+        old_prices = recent_prices.get(article_id, [])
+        previous_price, percent_change = _previous_price_and_change(old_prices, price)
         items.append(
             ArticleSummaryOut(
                 article_id=article_id,
@@ -192,6 +222,7 @@ def get_job_results(
                 price=price,
                 previous_price=previous_price,
                 percent_change=percent_change,
+                price_trend=_price_trend(old_prices, price),
                 url=str(row["url"]),
                 search_status=str(row["search_status"]),
                 first_seen_at=str(row["first_seen_at"]),

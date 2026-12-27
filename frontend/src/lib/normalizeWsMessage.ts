@@ -93,5 +93,6 @@ export function normalizeWsMessage(raw: unknown, searchId: number): ArticleSumma
     last_seen_at: datetime,
     previous_price: previousPrice,
     percent_change: percentChange,
+    price_trend: [price],
   }
 }

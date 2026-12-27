@@ -35,6 +35,7 @@ const ARTICLE: ArticleSummaryOut = {
   last_seen_at: '2026-11-18T00:00:00Z',
   previous_price: null,
   percent_change: null,
+  price_trend: [999.99],
 }
 
 describe('FeedCard', () => {

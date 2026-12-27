@@ -90,6 +90,9 @@ export interface ArticleSummaryOut {
   /** Percent change from `previous_price` to `price`; `null` alongside
    * `previous_price` (mirrors `ArticleSummaryOut.percent_change`). */
   percent_change: number | null
+  /** Up to 12 prices, oldest first, ending with `price` (mirrors
+   * `ArticleSummaryOut.price_trend`). */
+  price_trend: number[]
 }
 
 export interface ArticlesPageOut {

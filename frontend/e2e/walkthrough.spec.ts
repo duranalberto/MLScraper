@@ -125,6 +125,7 @@ const jobResultsPage: ArticlesPageOut = {
       last_seen_at: '2026-11-18T10:00:00Z',
       previous_price: 319.99,
       percent_change: -6.25,
+      price_trend: [289.99, 319.99, 299.99],
     },
   ],
   next_cursor: null,

@@ -249,7 +249,8 @@ class JobResultsSortTests(ApiTestCase):
         self.zero = self._seed("zero", [0.0, 30.0], day=6)
         self.unchanged = self._seed("unchanged", [500.0], day=7)
         # A newer title-only history row carries no price and must be skipped.
-        self._update(self.drop10, 1800.0, {"datetime": "2026-01-09T00:00:00Z", "title": "Old"})
+        entry = {"datetime": "2026-01-09T00:00:00Z", "title": "drop10"}
+        self._update(self.drop10, 1800.0, entry, title="drop10 renamed")
 
     def _seed(self, name: str, prices: list[float], *, day: int, status: str = "active") -> int:
         """Insert a product and replay ``prices``, oldest first; the last one is current."""
@@ -278,12 +279,14 @@ class JobResultsSortTests(ApiTestCase):
             self._update(article_id, new_price, {"datetime": seen_at, "price": old_price})
         return article_id
 
-    def _update(self, article_id: int, price: float, history_entry: dict) -> None:
+    def _update(
+        self, article_id: int, price: float, history_entry: dict, title: str | None = None
+    ) -> None:
         article = self.backend.get_article(article_id)
         assert article is not None
-        self.backend.cas_update_article(
+        updated, _ = self.backend.cas_update_article(
             article_id=article_id,
-            new_title=article["title"],
+            new_title=title or article["title"],
             new_price=price,
             lowest_price=price,
             lowest_price_at=None,
@@ -296,6 +299,7 @@ class JobResultsSortTests(ApiTestCase):
             last_fetched_epoch=article["last_fetched_epoch"] + 1,
             history_entry=history_entry,
         )
+        self.assertTrue(updated, "the update changed nothing, so no history was written")
 
     def _get(self, **params: object):
         return self.client.get(f"/api/jobs/{self.search_id}/results", params=params)
@@ -424,6 +428,136 @@ class JobResultsSortTests(ApiTestCase):
         for params in ({"sort": "bogus"}, {"availability": "bogus"}):
             with self.subTest(**params):
                 self.assertEqual(self._get(**params).status_code, 422)
+
+
+class JobResultsPriceTrendTests(ApiTestCase):
+    """``price_trend`` of ``GET /api/jobs/{id}/results`` and its price lookup."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.search_id = self.backend.upsert_search(
+            provider="az", job_id="job-1", storage_path="az/job-1.json"
+        ).id
+
+    def _seed(self, name: str, old_prices: list[float], current: float) -> int:
+        """Insert a product with ``old_prices`` recorded oldest first, priced at ``current``."""
+        start = current + 999 if old_prices else current
+        article_id, _, _ = self.backend.insert_or_get_article(
+            provider="az",
+            identifier=name,
+            title=name,
+            price=start,
+            initial_price=start,
+            lowest_price=start,
+            lowest_price_at=None,
+            highest_price=start,
+            highest_price_at=None,
+            url=f"https://example.test/{name}",
+            status="active",
+            hold_misses=0,
+            created_at="2026-01-01T00:00:00Z",
+            last_updated="2026-01-01T00:00:00Z",
+            last_fetched_epoch=0.0,
+            search_id=self.search_id,
+            search_status="active",
+            search_hold_misses=0,
+        )
+        # An update that changes nothing is ignored, so every step but the last
+        # moves to a throwaway price.
+        for i, old_price in enumerate(old_prices):
+            step = current if i == len(old_prices) - 1 else current + 1000 + i
+            self._update(article_id, step, {"price": old_price})
+        return article_id
+
+    def _update(
+        self, article_id: int, price: float, history_entry: dict, title: str | None = None
+    ) -> None:
+        article = self.backend.get_article(article_id)
+        assert article is not None
+        updated, _ = self.backend.cas_update_article(
+            article_id=article_id,
+            new_title=title or article["title"],
+            new_price=price,
+            lowest_price=price,
+            lowest_price_at=None,
+            highest_price=price,
+            highest_price_at=None,
+            url=article["url"],
+            status="active",
+            hold_misses=0,
+            last_updated=article["last_updated"],
+            last_fetched_epoch=article["last_fetched_epoch"] + 1,
+            history_entry={"datetime": "2026-01-02T00:00:00Z", **history_entry},
+        )
+        self.assertTrue(updated, "the update changed nothing, so no history was written")
+
+    def _items(self) -> dict[int, dict]:
+        response = self.client.get(f"/api/jobs/{self.search_id}/results", params={"limit": 100})
+        self.assertEqual(response.status_code, 200, response.text)
+        return {row["article_id"]: row for row in response.json()["items"]}
+
+    def test_price_trend_follows_the_recorded_prices(self) -> None:
+        cases: dict[str, tuple[list[float], float, list[float]]] = {
+            "no-history": ([], 50.0, [50.0]),
+            "one-drop": ([100.0], 85.0, [100.0, 85.0]),
+            "repeats": ([100.0, 100.0, 90.0], 90.0, [100.0, 90.0]),
+            "zero": ([100.0, 0.0, 90.0], 80.0, [100.0, 90.0, 80.0]),
+            "long": ([float(n) for n in range(1, 16)], 16.0, [float(n) for n in range(5, 17)]),
+            "title-only": ([100.0], 85.0, [100.0, 85.0]),
+        }
+        ids = {name: self._seed(name, old, current) for name, (old, current, _) in cases.items()}
+        self._update(ids["title-only"], 85.0, {"title": "title-only"}, title="Renamed")
+
+        items = self._items()
+
+        for name, (_, _, trend) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(items[ids[name]]["price_trend"], trend)
+
+    def test_previous_price_keeps_zero_and_unchanged_prices(self) -> None:
+        zero = self._seed("zero", [0.0], 30.0)
+        same = self._seed("same", [90.0], 90.0)
+
+        items = self._items()
+
+        self.assertEqual(items[zero]["previous_price"], 0.0)
+        self.assertIsNone(items[zero]["percent_change"])
+        self.assertEqual(items[zero]["price_trend"], [30.0])
+        self.assertEqual(items[same]["previous_price"], 90.0)
+        self.assertEqual(items[same]["percent_change"], 0.0)
+        self.assertEqual(items[same]["price_trend"], [90.0])
+
+    def test_get_recent_prices_groups_newest_first_up_to_the_limit(self) -> None:
+        long = self._seed("long", [1.0, 2.0, 3.0], 4.0)
+        short = self._seed("short", [100.0], 85.0)
+        none = self._seed("none", [], 50.0)
+        self._update(short, 85.0, {"title": "short"}, title="Renamed")
+
+        self.assertEqual(
+            self.backend.get_recent_prices([long, short, none], limit=2),
+            {long: [3.0, 2.0], short: [100.0]},
+        )
+        self.assertEqual(self.backend.get_recent_prices([long, none]), {long: [3.0, 2.0, 1.0]})
+
+    def test_get_recent_prices_of_no_articles_runs_no_query(self) -> None:
+        with patch.object(self.backend, "_transaction") as transaction:
+            self.assertEqual(self.backend.get_recent_prices([]), {})
+        transaction.assert_not_called()
+
+    def test_a_results_page_reads_the_history_once(self) -> None:
+        for i in range(3):
+            self._seed(f"item-{i}", [100.0], 90.0)
+
+        with (
+            patch.object(
+                self.backend, "get_recent_prices", wraps=self.backend.get_recent_prices
+            ) as recent,
+            patch.object(self.backend, "get_article_history") as history,
+        ):
+            self.assertEqual(len(self._items()), 3)
+
+        recent.assert_called_once()
+        history.assert_not_called()
 
 
 class CheckTimesApiTests(ApiTestCase):

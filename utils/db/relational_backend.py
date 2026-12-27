@@ -520,6 +520,45 @@ class RelationalPersistenceBackend(ABC):
             )
             return [_to_dict(r) for r in cursor.fetchall()]
 
+    def get_recent_prices(
+        self, article_ids: Sequence[int], *, limit: int = 12
+    ) -> dict[int, list[float]]:
+        """Return the newest recorded old prices of several articles in one query.
+
+        Args:
+            article_ids: Articles to look up.
+            limit: Maximum number of prices per article.
+
+        Returns:
+            Prices by article id, newest first. Articles without a recorded
+            price are absent.
+        """
+        if not article_ids:
+            return {}
+        self.ensure_schema()
+        p = self._dialect.placeholder
+        with self._transaction() as cursor:
+            cursor.execute(
+                f"""
+                SELECT article_id, price
+                FROM (
+                    SELECT article_id, price,
+                           ROW_NUMBER() OVER (PARTITION BY article_id ORDER BY id DESC) AS rn
+                    FROM article_history
+                    WHERE article_id IN ({self._dialect.placeholders(len(article_ids))})
+                      AND price IS NOT NULL
+                ) recent
+                WHERE rn <= {p}
+                ORDER BY article_id, rn
+                """,
+                [*article_ids, limit],
+            )
+            rows = [_to_dict(r) for r in cursor.fetchall()]
+        prices: dict[int, list[float]] = {}
+        for row in rows:
+            prices.setdefault(int(row["article_id"]), []).append(float(row["price"]))
+        return prices
+
     def get_article_preview(self, article_id: int) -> tuple[str | None, str | None]:
         self.ensure_schema()
         p = self._dialect.placeholder

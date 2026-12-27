@@ -429,6 +429,15 @@ class PersistenceBackend(Protocol):
         """Return ``article_history`` rows for ``article_id``, most recent first."""
         ...
 
+    def get_recent_prices(
+        self, article_ids: Sequence[int], *, limit: int = 12
+    ) -> dict[int, list[float]]:
+        """Return up to ``limit`` recorded old prices per article, newest first.
+
+        Articles without a recorded price are absent from the result.
+        """
+        ...
+
     def get_article_preview(self, article_id: int) -> tuple[str | None, str | None]:
         """Return ``(preview_image_url, preview_checked_at)``, or ``(None, None)`` if unset."""
         ...

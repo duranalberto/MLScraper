@@ -80,6 +80,7 @@ class ArticleSummaryOut(BaseModel):
     price: float
     previous_price: Optional[float] = None
     percent_change: Optional[float] = None
+    price_trend: list[float]
     url: str
     search_status: str
     first_seen_at: str

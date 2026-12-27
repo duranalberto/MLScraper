@@ -60,6 +60,7 @@ describe('normalizeWsMessage', () => {
       last_seen_at: '2026-11-19T10:00:00',
       previous_price: null,
       percent_change: null,
+      price_trend: [499.99],
     })
   })
 
@@ -75,6 +76,7 @@ describe('normalizeWsMessage', () => {
       last_seen_at: '2026-11-19T11:00:00',
       previous_price: null,
       percent_change: null,
+      price_trend: [449.99],
     })
   })
 
