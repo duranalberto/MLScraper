@@ -149,6 +149,17 @@ export interface ArticleDetailOut {
   appears_in: ArticleAppearsInOut[]
 }
 
+export interface ArticleSearchOut {
+  article_id: number
+  provider: string
+  title: string
+  price: number
+  /** Active, and active in a search that is turned on. */
+  is_current: boolean
+  /** Newest sighting by any search, without a time zone. */
+  last_seen_at: string | null
+}
+
 export interface DealOut {
   article_id: number
   provider: string

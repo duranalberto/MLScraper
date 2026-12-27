@@ -1,6 +1,7 @@
 import { test, expect, type Route, type WebSocketRoute } from '@playwright/test'
 import type {
   ArticleDetailOut,
+  ArticleSearchOut,
   ArticlesPageOut,
   DealOut,
   JobDetailOut,
@@ -172,6 +173,17 @@ const deals: DealOut[] = [
   },
 ]
 
+const foundProducts: ArticleSearchOut[] = [
+  {
+    article_id: ARTICLE_ID,
+    provider: STORE_KEY,
+    title: 'Nintendo Switch OLED',
+    price: 299.99,
+    is_current: true,
+    last_seen_at: '2026-11-18 10:00:00',
+  },
+]
+
 async function fulfillJson(route: Route, body: unknown, status = 200) {
   await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
 }
@@ -257,6 +269,24 @@ test.describe('Home -> Store -> Job -> Article walkthrough', () => {
     await expect(page.getByRole('heading', { name: 'History', exact: true })).toBeVisible()
     await expect(page.getByText('Tracked by')).toBeVisible()
     await expect(page.getByText(/az.*Nintendo Switch/)).toBeVisible()
+
+    // Command palette -> product search -> Article
+    // Matched by path, like `/api/deals` above.
+    await page.route(
+      (url) => url.pathname === '/api/articles/search',
+      (route) => fulfillJson(route, foundProducts),
+    )
+    await page.goto('/')
+    await page.getByTestId('command-palette-trigger').filter({ visible: true }).click()
+    const searchRequest = page.waitForRequest(
+      (request) => new URL(request.url()).pathname === '/api/articles/search',
+    )
+    await page.getByPlaceholder('Search stores, jobs and products...').fill('switch oled')
+    expect(new URL((await searchRequest).url()).searchParams.get('q')).toBe('switch oled')
+    await page.getByRole('option', { name: /Nintendo Switch OLED/ }).click()
+    await expect(page).toHaveURL(`/articles/${ARTICLE_ID}`)
+    await expect(page.getByRole('heading', { name: 'Nintendo Switch OLED' })).toBeVisible()
+    await expect(page.getByRole('dialog')).not.toBeVisible()
   })
 })
 
@@ -358,5 +388,94 @@ test.describe('Live WebSocket message mid-session', () => {
     // Preview placeholders are also statuses, so pick the announcement by its text.
     const announcement = page.getByRole('status').filter({ hasText: /new result/ })
     await expect(announcement).toHaveText('1 new result')
+  })
+})
+
+test.describe('Command palette on a small screen', () => {
+  test('shows no empty box, fits the screen and keeps the date in one piece', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 375, height: 667 })
+    await mockReadRoutes(page)
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    await page.route(
+      (url) => url.pathname === '/api/articles/search',
+      async (route) => {
+        await gate
+        await fulfillJson(route, [
+          {
+            ...foundProducts[0],
+            provider: 'ph',
+            price: 123456,
+            is_current: false,
+            last_seen_at: '2026-04-25 10:00:00',
+          },
+          {
+            ...foundProducts[0],
+            article_id: 556,
+            provider: 'az',
+            is_current: false,
+            last_seen_at: '2026-05-02 10:00:00',
+          },
+        ])
+      },
+    )
+
+    await page.goto('/')
+    await page.getByTestId('command-palette-trigger').filter({ visible: true }).click()
+    await page.getByPlaceholder('Search stores, jobs and products...').fill('qqqq')
+    await expect(page.getByText('Searching products…')).toBeVisible()
+    const list = page.getByRole('listbox')
+    await expect.poll(async () => (await list.boundingBox())?.height).toBe(0)
+
+    release()
+    const note = page.getByText('Last seen Apr 25, 2026')
+    await expect(note).toBeVisible()
+    const lineCount = await note.evaluate((element) => {
+      // The note is a flex item, so only its text shows how many lines it takes.
+      const range = document.createRange()
+      range.selectNodeContents(element)
+      return range.getClientRects().length
+    })
+    expect(lineCount).toBe(1)
+
+    // "Palacio de Hierro" leaves no room for the note, which moves to its own
+    // line, flush with the store name. After "Amazon" it stays beside it.
+    const placeOfNote = (element: Element) => {
+      const row = element.parentElement!
+      const range = document.createRange()
+      range.selectNode(row.firstChild!)
+      const store = range.getBoundingClientRect()
+      const own = element.getBoundingClientRect()
+      return {
+        indent: own.left - row.getBoundingClientRect().left,
+        gap: own.left - store.right,
+        below: own.top >= store.bottom - 1,
+      }
+    }
+    expect(await note.evaluate(placeOfNote)).toMatchObject({ indent: 0, below: true })
+    const beside = await page.getByText('Last seen May 2, 2026').evaluate(placeOfNote)
+    expect(beside.below).toBe(false)
+    expect(beside.gap).toBeGreaterThanOrEqual(8)
+    await expect(
+      page.getByRole('option', { name: /Palacio de Hierro Last seen Apr 25, 2026/ }),
+    ).toBeVisible()
+
+    // A short screen with a status line and a full list: the list shrinks
+    // instead of being cut off at the bottom of the palette.
+    await page.route(
+      (url) => url.pathname === '/api/articles/search',
+      (route) => fulfillJson(route, { detail: 'down' }, 503),
+    )
+    await page.setViewportSize({ width: 375, height: 260 })
+    await page.getByPlaceholder('Search stores, jobs and products...').fill('er')
+    await expect(page.getByRole('alert')).toBeVisible()
+    const palette = (await page.locator('[cmdk-root]').boundingBox())!
+    const shortList = (await list.boundingBox())!
+    expect(palette.y + palette.height).toBeLessThanOrEqual(260)
+    expect(shortList.y + shortList.height).toBeLessThanOrEqual(palette.y + palette.height)
   })
 })

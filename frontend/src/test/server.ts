@@ -51,6 +51,7 @@ function defaultJobDetail(searchId: number): JobDetailOut {
 
 const defaultHandlers = [
   http.get('http://localhost/api/deals', () => HttpResponse.json([])),
+  http.get('http://localhost/api/articles/search', () => HttpResponse.json([])),
   http.get('http://localhost/api/stores', () => HttpResponse.json(DEFAULT_STORES)),
   http.get('http://localhost/api/stores/:storeKey', ({ params }) =>
     HttpResponse.json(defaultStoreDetail(params.storeKey as string)),

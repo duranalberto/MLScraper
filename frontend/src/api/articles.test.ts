@@ -2,7 +2,7 @@ import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { server } from '../test/server'
 import { ApiError } from './client'
-import { getArticle, getArticlePreview } from './articles'
+import { getArticle, getArticlePreview, searchArticles } from './articles'
 import type { ArticleDetailOut } from './types'
 
 const ARTICLE: ArticleDetailOut = {
@@ -94,5 +94,29 @@ describe('getArticlePreview', () => {
       image_url: 'https://example.com/preview.jpg',
     })
     expect(new URL(requestedUrl).searchParams.get('cached_only')).toBe('true')
+  })
+})
+
+describe('searchArticles', () => {
+  it('sends the encoded text and asks for 10 results', async () => {
+    let requestedUrl = ''
+    server.use(
+      http.get('http://localhost/api/articles/search', ({ request }) => {
+        requestedUrl = request.url
+        return HttpResponse.json([])
+      }),
+    )
+    await expect(searchArticles('100% & edición')).resolves.toEqual([])
+    const params = new URL(requestedUrl).searchParams
+    expect(params.get('q')).toBe('100% & edición')
+    expect(params.get('limit')).toBe('10')
+  })
+
+  it('passes the abort signal to the request', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    await expect(searchArticles('switch', controller.signal)).rejects.toMatchObject({
+      name: 'AbortError',
+    })
   })
 })
