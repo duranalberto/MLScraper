@@ -4,6 +4,24 @@
 # that provider so it continues to identify the same persisted job data.
 # Every provider supports `job_id`, `url`, and `query`. When non-blank `url`
 # exists, it is used as-is and generated provider option fields are ignored.
+#
+# Optional, any provider: run a job less often or wait longer than its store.
+# The store is the floor; see docs/CONFIGURATION.md.
+#   importance: a level defined under importance_levels
+#   overrides: schedule, page_delay_range, job_delay_range
+#
+# importance_levels:
+#   low:     {check_every: 2, delay_factor: 1.5}
+#   minimal: {check_every: 6, delay_factor: 2}
+#
+# - provider: ph
+#   job_id: Example
+#   query: example
+#   importance: low
+#   overrides:
+#     schedule: ["10:30"]        # or seconds
+#     page_delay_range: [20, 40]
+#     job_delay_range: [300, 600]
 
 jobs:
   # `job_id` is stable provider-local identity; `query` is search text.

@@ -20,6 +20,13 @@ export class ApiError extends Error {
   }
 }
 
+/** The server's own message for a refused request, when it sent one. */
+export function apiErrorDetail(error: unknown): string | undefined {
+  if (!(error instanceof ApiError)) return undefined
+  const detail = (error.body as { detail?: unknown } | null | undefined)?.detail
+  return typeof detail === 'string' ? detail : undefined
+}
+
 export type QueryParams = Record<string, string | number | boolean | null | undefined>
 
 function buildUrl(path: string, query?: QueryParams): string {

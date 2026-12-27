@@ -16,6 +16,7 @@ from scraper.runtime.config import RuntimeConfig
 from scraper.runtime.notifications import NotificationDispatcher
 from scraper.runtime.orchestrator import Scrapper
 from shared.articles.catalog import reset_provider_catalogs
+from shared.config.job_rules import JobRule
 from shared.config.scheduling import CheckTimes, SchedulingDefaults
 from shared.scraping.motor import Motor
 from shared.settings.resolver import SettingsResolver
@@ -153,13 +154,18 @@ class CheckTimeTestCase(SchedulerTestCase):
         self.addCleanup(logger_patcher.stop)
 
     async def start(
-        self, *names: str, times: CheckTimes | None = DAILY, **options: Any
+        self,
+        *names: str,
+        times: CheckTimes | None = DAILY,
+        rules: dict[str, JobRule] | None = None,
+        **options: Any,
     ) -> tuple[Scrapper, list[CheckedMotor]]:
         """Build a fresh process: new catalog, motors, scheduler and run history."""
         reset_provider_catalogs()
         motors = [cast(CheckedMotor, self.job(n, cls=CheckedMotor, **options)) for n in names]
         for motor in motors:
             motor.clock = self.clock
+            motor.job_rule = (rules or {}).get(motor.job_id)
         defaults = SchedulingDefaults(
             default_interval_seconds=400,
             store_check_times={} if times is None else {"scripted": times},
@@ -350,20 +356,56 @@ class RetryTests(CheckTimeTestCase):
         self.assertEqual(await self.tick_at(scrapper, at(10, "10:30")), ["b", "c", "a"])
 
 
+class JobRuleSchedulingTests(CheckTimeTestCase):
+    async def test_rules_reach_the_given_resolver_and_warn_once_across_ticks(self) -> None:
+        with patch("shared.settings.resolver.logger") as log:
+            scrapper, motors = await self.start(
+                "a", "b", rules={"a": JobRule("low", schedule=60.0)}
+            )
+            for minute in range(31, 41):
+                await self.tick_at(scrapper, at(10, f"09:{minute}"))
+
+        resolver = scrapper.settings_resolver
+        self.assertEqual(resolver.get_job_importance(motors[0].search_id), "low")
+        self.assertIsNone(resolver.get_job_importance(motors[1].search_id))
+        self.assertEqual(log.warning.call_count, 1)
+
+    async def test_an_interval_job_in_a_check_time_store_has_no_quick_retry(self) -> None:
+        scrapper, motors = await self.start("a", rules={"a": JobRule(schedule=90000.0)})
+        motors[0].down = True
+        start = self.clock.now
+        self.assertEqual(await self.tick_at(scrapper), ["a"])
+
+        for moment in (start + 1800, at(10, "15:00"), start + 89999):
+            self.assertEqual(await self.tick_at(scrapper, moment), [])
+        self.assertEqual(await self.tick_at(scrapper, start + 90000), ["a"])
+
+    async def test_jobs_with_a_rule_start_last_each_group_oldest_first(self) -> None:
+        rules = {"a": JobRule("low"), "c": JobRule("low")}
+        for name, label in (("c", "09:30"), ("b", "09:32"), ("a", "09:35")):
+            scrapper, _ = await self.start(name, rules=rules)
+            await self.tick_at(scrapper, at(10, label))
+
+        scrapper, _ = await self.start("a", "b", "c", "new", rules=rules)
+
+        self.assertEqual(await self.tick_at(scrapper, at(11, "09:30")), ["new", "b", "c", "a"])
+
+
 class SettingsAndClockTests(CheckTimeTestCase):
     async def test_an_override_on_an_idle_store_applies_within_one_tick(self) -> None:
         scrapper, motors = await self.start("a")
         await self.tick_at(scrapper)
         search_id = motors[0].search_id
 
-        self.backend.set_job_schedule(search_id, 60)
+        self.backend.set_job_schedule(search_id, 28800)
         scrapper.settings_resolver.invalidate_job(search_id)
-        self.assertEqual(await self.tick_at(scrapper, at(10, "09:45")), ["a"])
+        self.assertEqual(await self.tick_at(scrapper, at(10, "15:00")), [])
+        self.assertEqual(await self.tick_at(scrapper, at(10, "17:30")), ["a"])
 
         self.backend.set_job_schedule(search_id, None)
         scrapper.settings_resolver.invalidate_job(search_id)
-        self.assertEqual(await self.tick_at(scrapper, at(10, "09:50")), [])
-        self.assertEqual(scrapper._next_run_at[id(motors[0])], at(10, "15:00"))
+        self.assertEqual(await self.tick_at(scrapper, at(10, "17:35")), [])
+        self.assertEqual(scrapper._next_run_at[id(motors[0])], at(10, "20:30"))
 
     async def test_a_clock_moved_back_does_not_run_a_check_twice(self) -> None:
         scrapper, _ = await self.start("a")

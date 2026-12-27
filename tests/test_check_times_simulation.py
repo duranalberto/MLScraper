@@ -26,6 +26,7 @@ from scraper.runtime.config import RuntimeConfig, load_runtime_config
 from scraper.runtime.notifications import NotificationDispatcher
 from scraper.runtime.orchestrator import Scrapper
 from shared.articles.catalog import reset_provider_catalogs
+from shared.config.job_rules import JobRule
 from shared.config.scheduling import CheckTimes, SchedulingDefaults, load_scheduling_defaults
 from shared.scraping.motor import Motor
 from shared.settings.resolver import SettingsResolver
@@ -91,6 +92,7 @@ class World:
         pages: int = 1,
         defaults: SchedulingDefaults | None = None,
         runtime: RuntimeConfig | None = None,
+        rules: dict[str, JobRule] | None = None,
     ) -> None:
         self.backend = backend
         self.store = store
@@ -99,6 +101,7 @@ class World:
         self.pages = pages
         self.defaults = defaults or load_scheduling_defaults()
         self.runtime = runtime or load_runtime_config()
+        self.rules = rules or {}
         self.requests: list[tuple[float, str]] = []
         self.runs: list[Run] = []
         self.violations: list[str] = []
@@ -146,7 +149,15 @@ class World:
 
     def _boot(self) -> None:
         reset_provider_catalogs()
-        self.motors = build_motors(JOBS[self.store], DEFAULT_FACTORIES)
+        entries = [
+            {**entry, "job_rule": self.rules.get(entry["job_id"])} for entry in JOBS[self.store]
+        ]
+        # Building a Liverpool job asks the live store for its URL.
+        with patch(
+            "scraper.jobs.factories.build_liverpool_url",
+            lambda **_: "https://example.invalid/liverpool",
+        ):
+            self.motors = build_motors(entries, DEFAULT_FACTORIES)
         for motor in self.motors:
             self._fake(motor)
         self.scrapper = Scrapper(
@@ -554,7 +565,7 @@ class OverrideAndClockTests(SimulationTestCase):
         world.events = [
             (at(10, "10:40"), store_override(7200)),
             (at(10, "11:00"), store_override(3600)),
-            (at(10, "11:30"), job_override(1800)),
+            (at(10, "11:30"), job_override(7200)),
             (at(10, "12:40"), job_override(None)),
             (at(10, "12:45"), store_override(None)),
         ]
@@ -569,7 +580,9 @@ class OverrideAndClockTests(SimulationTestCase):
         self.assertEqual(len(other), 4, other)
         self.assertEqual((other[1][:3], other[2][:3], other[3][:3]), ("11:", "12:", "15:"))
         overridden = labels("lv-0")
-        self.assertEqual([x[:3] for x in overridden], ["09:", "11:", "11:", "12:", "15:"])
+        self.assertEqual([x[:3] for x in overridden], ["09:", "11:", "12:", "15:"])
+        self.assertGreaterEqual(overridden[2], "12:40")
+        self.assertLess(other[2], "12:40")
 
     async def test_a_clock_stepped_inside_a_running_loop(self) -> None:
         for step, extra in ((-1800, 0), (-3 * HOUR, 1), (24 * HOUR, 1)):
@@ -624,6 +637,38 @@ class OverrideAndClockTests(SimulationTestCase):
                 days = Counter(datetime.fromtimestamp(r.start, zone).date() for r in world.runs)
                 # On the first day the first-start run is the one that covers 02:30.
                 self.assertEqual(set(days.values()), {2}, days)
+
+
+class JobRuleSimulationTests(SimulationTestCase):
+    RULE = JobRule("low", check_every=2)
+
+    async def simulate(self, outcome: str) -> World:
+        world = World(
+            self.backend,
+            "ph",
+            at(9, "22:00"),
+            rules={"ph-3": self.RULE},
+            outcome=lambda job: outcome if job == "ph-3" else "ok",
+        )
+        await world.run(at(13, "06:00"))
+        return world
+
+    async def test_a_half_frequency_job_runs_at_the_first_check_of_each_day(self) -> None:
+        world = await self.simulate("ok")
+
+        for job in world.job_ids():
+            starts = [s for s in world.starts(job) if s >= at(10, "06:00")]
+            self.assertEqual(len(starts), 3 if job == "ph-3" else 6, job)
+        for day, start in zip((10, 11, 12), world.starts("ph-3")[1:]):
+            self.assertTrue(0 <= start - at(day, "10:30") < 80 * 60, clock_label(start))
+        self.assertEqual(world.violations, [])
+
+    async def test_a_once_a_day_job_that_times_out_is_tried_three_times_a_day(self) -> None:
+        world = await self.simulate("timeout")
+
+        attempts = [s for s in world.starts("ph-3") if s >= at(10, "06:00")]
+        days = Counter(clock_label(s)[:2] for s in attempts)
+        self.assertEqual(days, {"10": 3, "11": 3, "12": 3})
 
 
 class JobWaitSlotTests(unittest.IsolatedAsyncioTestCase):

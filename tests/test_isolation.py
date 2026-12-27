@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import socket
 import unittest
 
 from utils.db import (
@@ -27,6 +28,13 @@ class DatabaseIsolationTests(unittest.TestCase):
 
         self.assertIsInstance(backend, SQLitePersistenceBackend)
         self.assertEqual(str(getattr(backend, "database_path")), ":memory:")
+
+    def test_connections_beyond_this_machine_are_refused(self) -> None:
+        # 192.0.2.1 is reserved for documentation and never routed.
+        with self.assertRaisesRegex(OSError, "must not reach the network"):
+            socket.create_connection(("192.0.2.1", 80), timeout=0.1)
+        with self.assertRaisesRegex(OSError, "must not reach the network"):
+            socket.getaddrinfo("example.invalid", 443)
 
 
 if __name__ == "__main__":

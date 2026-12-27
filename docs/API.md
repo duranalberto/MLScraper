@@ -26,9 +26,9 @@ No endpoint requires authentication. The Dev Container publishes the app on
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/api/stores/{store_key}/jobs` | Every job (search) under a store, including those no longer in `config/jobs.yaml`, with `article_count` and the resolved schedule interval (job override > store override > system default), `check_times` and `check_timezone` for each. |
-| GET | `/api/jobs/{search_id}` | Job detail: resolved config (merged job -> store -> system), `check_times`, `check_timezone`, `is_first_run`, `last_synced_at`, `last_status`, and the resolved `notification_rules`. `404` if the id doesn't exist. |
-| PATCH | `/api/jobs/{search_id}/settings` | Same body shape as the store settings PATCH, scoped to this job. |
+| GET | `/api/stores/{store_key}/jobs` | Every job (search) under a store, including those no longer in `config/jobs.yaml`, with `article_count`, the resolved schedule interval (Settings page > `jobs.yaml` `overrides.schedule` > importance level > store), `check_times`, `check_timezone` and `importance` (the job's level name, or `null`) for each. |
+| GET | `/api/jobs/{search_id}` | Job detail: resolved config (merged job -> store -> system), `check_times`, `check_timezone`, `importance`, `is_first_run`, `last_synced_at`, `last_status`, and the resolved `notification_rules`. `404` if the id doesn't exist. |
+| PATCH | `/api/jobs/{search_id}/settings` | Same body shape as the store settings PATCH, scoped to this job. A `schedule_interval_seconds` lower than the store's resolved interval returns `400` with a message naming the minimum, and nothing in the request is written. `null` always clears. |
 | GET | `/api/jobs/{search_id}/results?cursor=&limit=20` | Keyset-paginated article listing, newest (`last_seen_at`, then `article_id`) first. Each item includes `previous_price` and `percent_change`, `null` when the price never changed. `limit` is 1-100, default 20. The response's `next_cursor` is an opaque string; pass it back as `cursor` for the next page, or omit/`null` it for the first/last page. |
 | WS | `/api/jobs/{search_id}/stream` | Live feed: every new/updated article for this job is pushed as JSON the moment it's scraped, **regardless of notification rules** — this is what makes a job's notifications "silent" (no Telegram push) without hiding anything from the website. The connection only receives; it ignores anything the client sends. |
 

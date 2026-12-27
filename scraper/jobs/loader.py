@@ -25,6 +25,8 @@ from provider.mercado_libre.options import Seller as MercadoLibreSeller
 from provider.mercado_libre.options import State as MercadoLibreState
 from provider.palacio_de_hierro.options import Page as PalacioPage
 from provider.palacio_de_hierro.options import resolve_page as resolve_palacio_page
+from shared.config.job_rules import parse_job_rule
+from shared.config.scheduling import load_scheduling_defaults
 
 logger = logging.getLogger(__name__)
 
@@ -273,6 +275,22 @@ def _validate_and_coerce(entry: Any, index: int) -> dict | None:
     return _coerce_provider_fields(clean, entry)
 
 
+def _attach_job_rule(clean: dict, levels: Any) -> dict:
+    """Replace ``importance`` and ``overrides`` with the parsed ``job_rule``."""
+    where = f"Job {clean['job_id']!r} (store {clean['provider']!r})"
+    # ``job_rule`` is built here; a user-written one must not pass as a rule.
+    if "job_rule" in clean:
+        del clean["job_rule"]
+        logger.warning("%s: unknown key 'job_rule'; it is ignored.", where)
+
+    keys = {key: clean.pop(key) for key in ("importance", "overrides") if key in clean}
+    if any(value is not None for value in keys.values()):
+        rule = parse_job_rule(keys, levels, load_scheduling_defaults().timezone, where)
+        if rule is not None:
+            clean["job_rule"] = rule
+    return clean
+
+
 def _validate_unique_job_ids(entries: list[dict]) -> None:
     """Require each provider-local job identifier to map to one job."""
     seen: set[tuple[str, str]] = set()
@@ -296,6 +314,9 @@ def _validate_unique_job_ids(entries: list[dict]) -> None:
 def load_jobs(config_path: Path | str = DEFAULT_CONFIG_PATH) -> list[dict]:
     """
     Load and validate scraping job entries from a YAML file.
+
+    The optional ``importance`` and ``overrides`` keys of an entry become its
+    ``job_rule``, using the top-level ``importance_levels`` mapping.
 
     Parameters
     ----------
@@ -351,7 +372,7 @@ def load_jobs(config_path: Path | str = DEFAULT_CONFIG_PATH) -> list[dict]:
     for index, raw_entry in enumerate(jobs_raw, start=1):
         clean = _validate_and_coerce(raw_entry, index)
         if clean is not None:
-            entries.append(clean)
+            entries.append(_attach_job_rule(clean, raw.get("importance_levels")))
 
     _validate_unique_job_ids(entries)
 

@@ -378,6 +378,122 @@ jobs:
         self.assertEqual([job["provider"] for job in jobs], ["lv", "ph"])
 
 
+class JobRuleLoadingTests(unittest.TestCase):
+    LEVELS = "importance_levels:\n  low: {check_every: 2, delay_factor: 1.5}\n"
+
+    def build(self, jobs: str) -> list[Any]:
+        with tempfile.TemporaryDirectory() as tmpdir, empty_article_storage():
+            path = Path(tmpdir) / "jobs.yaml"
+            path.write_text(self.LEVELS + "jobs:\n" + jobs, encoding="utf-8")
+            return build_motors(load_jobs(path), factories.DEFAULT_FACTORIES)
+
+    def test_a_job_without_the_keys_is_unchanged(self) -> None:
+        with self.assertNoLogs("scraper.jobs.registry", level="WARNING"):
+            (motor,) = self.build("  - {provider: az, job_id: a, query: a}\n")
+
+        self.assertIsNone(motor.job_rule)
+        self.assertEqual((motor.JOB_DELAY_RANGE, motor.PAGE_DELAY_RANGE), ((180, 360), (15, 45)))
+
+    def test_a_rule_survives_an_explicit_url_and_its_keys_are_removed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "jobs.yaml"
+            path.write_text(
+                self.LEVELS
+                + "jobs:\n"
+                + '  - {provider: ph, job_id: a, url: "https://example.test/a", '
+                + 'importance: low, overrides: {schedule: ["10:30"]}}\n'
+                + "  - {provider: ph, job_id: b, query: b, job_rule: forged}\n",
+                encoding="utf-8",
+            )
+            with self.assertLogs("scraper.jobs.loader", level="WARNING") as logs:
+                first, second = load_jobs(path)
+
+        self.assertEqual(first["job_rule"].importance, "low")
+        schedule = first["job_rule"].schedule
+        self.assertEqual((schedule.labels, schedule.timezone), (["10:30"], "America/Mexico_City"))
+        self.assertNotIn("importance", first)
+        self.assertNotIn("overrides", first)
+        self.assertNotIn("job_rule", second)
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("job_rule", logs.output[0])
+
+    def test_delays_follow_the_own_range_then_the_level_then_the_store(self) -> None:
+        motors = self.build(
+            "  - {provider: az, job_id: a, query: a, importance: low}\n"
+            "  - {provider: az, job_id: b, query: b, importance: low,"
+            " overrides: {page_delay_range: [20, 50]}}\n"
+            '  - {provider: az, job_id: c, url: "https://example.test/c",'
+            " overrides: {job_delay_range: [200, 400]}}\n"
+            "  - {provider: ml, job_id: d, query: d, importance: low}\n"
+        )
+
+        delays = [(m.JOB_DELAY_RANGE, m.PAGE_DELAY_RANGE) for m in motors]
+        self.assertEqual(
+            delays,
+            [
+                ((270, 540), (22.5, 67.5)),
+                ((270, 540), (20, 50)),
+                ((200, 400), (15, 45)),
+                ((0, 0), (15, 30)),
+            ],
+        )
+        self.assertEqual([m.job_rule.importance for m in motors], ["low", "low", None, "low"])
+
+    def test_a_range_below_the_store_keeps_the_store_range(self) -> None:
+        for value in ("[14, 100]", "[15, 44]"):
+            with self.subTest(value=value):
+                with self.assertLogs("scraper.jobs.registry", level="WARNING") as logs:
+                    (motor,) = self.build(
+                        "  - {provider: az, job_id: a, query: a, importance: low, overrides:"
+                        f" {{page_delay_range: {value}, job_delay_range: [200, 400]}}}}\n"
+                    )
+
+                self.assertEqual(
+                    (motor.JOB_DELAY_RANGE, motor.PAGE_DELAY_RANGE), ((200, 400), (15, 45))
+                )
+                self.assertEqual(len(logs.output), 1)
+                self.assertIn("Job 'a' (store 'az'): overrides.page_delay_range", logs.output[0])
+
+    def test_a_broken_range_does_not_follow_the_level(self) -> None:
+        with self.assertLogs("shared.config.job_rules", level="WARNING"):
+            (motor,) = self.build(
+                "  - {provider: az, job_id: a, query: a, importance: low,"
+                " overrides: {page_delay_range: [9]}}\n"
+            )
+
+        self.assertEqual((motor.JOB_DELAY_RANGE, motor.PAGE_DELAY_RANGE), ((270, 540), (15, 45)))
+
+    def test_unknown_and_misplaced_keys_are_warned_once_each(self) -> None:
+        with self.assertLogs("scraper.jobs.registry", level="WARNING") as logs:
+            motors = self.build(
+                "  - {provider: az, job_id: a, query: a, importnce: low, schedule: 9,"
+                " page_delay_range: [1, 2], job_delay_range: [1, 2]}\n"
+            )
+
+        self.assertEqual(len(motors), 1)
+        self.assertEqual(len(logs.output), 4)
+        for key, line in zip(
+            ("importnce", "schedule", "page_delay_range", "job_delay_range"), logs.output
+        ):
+            self.assertIn(f"Job 'a' (store 'az'): unknown key '{key}'", line)
+            self.assertEqual("belongs under 'overrides'" in line, key != "importnce", line)
+
+    def test_shipped_jobs_have_no_unknown_keys_and_no_rules(self) -> None:
+        with empty_article_storage():
+            with (
+                self.assertNoLogs("scraper.jobs.registry", level="WARNING"),
+                patch.object(
+                    factories,
+                    "build_liverpool_url",
+                    return_value="https://example.invalid/liverpool",
+                ),
+            ):
+                motors = build_motors(load_jobs(), factories.DEFAULT_FACTORIES)
+
+        self.assertGreater(len(motors), 0)
+        self.assertEqual([m for m in motors if m.job_rule is not None], [])
+
+
 class FactoryTests(unittest.TestCase):
     class _MockResponse:
         def __init__(self, encrypted_url: str, page: LiverpoolPage | None = None) -> None:

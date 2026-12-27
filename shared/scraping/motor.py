@@ -20,6 +20,7 @@ from shared.articles.lifecycle import ArticleLifecycle
 from shared.articles.repository import ArticleRepository
 from shared.articles.status import Status
 from shared.articles.stream import Stream
+from shared.config.job_rules import JobRule
 from utils.db import (
     BlockCooldownRecord,
     ScrapeRunRecord,
@@ -59,6 +60,7 @@ class Motor(ABC):
     STOP_ON_REPEATED_PAGE: bool | None = None
     STORE_PAUSE_AFTER_BLOCKED_JOBS: int | None = None
     HOLD_MISS_THRESHOLD: int = 3
+    job_rule: JobRule | None = None
 
     def __init__(
         self,

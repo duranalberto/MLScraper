@@ -8,6 +8,7 @@ import {
   type InfiniteData,
 } from '@tanstack/react-query'
 import clsx from 'clsx'
+import { apiErrorDetail } from '../api/client'
 import { getJob, getJobResults, listJobsForStore, updateJobSettings } from '../api/jobs'
 import type { ArticlesPageOut, SettingsIn } from '../api/types'
 import { StatusIndicator } from '../components/StatusIndicator'
@@ -127,10 +128,10 @@ export default function Job() {
       setSettingsOpen(false)
       toast({ title: 'Job settings saved', variant: 'success' })
     },
-    onError: () => {
+    onError: (error) => {
       toast({
         title: 'Could not save job settings',
-        description: 'Check your connection and try again.',
+        description: apiErrorDetail(error) ?? 'Check your connection and try again.',
         variant: 'error',
       })
     },
@@ -276,6 +277,7 @@ export default function Job() {
                   : `Every ${formatScheduleInterval(job.resolved_schedule_interval_seconds)}`}
               </span>
               <span>{job.article_count} articles</span>
+              {job.importance ? <span>Importance: {job.importance}</span> : null}
             </div>
           </>
         ) : isInitialLoading ? (

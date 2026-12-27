@@ -53,6 +53,53 @@ class CheckTimes:
         return min(candidate for candidate in candidates if candidate > epoch)
 
 
+# About 31 years; keeps next-run times within what the platform clock can format.
+_MAX_INTERVAL_SECONDS = 1_000_000_000
+
+# Either a fixed interval in seconds or a set of daily check times.
+Schedule = float | CheckTimes
+
+
+def _average_and_gap(schedule: Schedule) -> tuple[float, float]:
+    """Return the average and the smallest seconds between two runs."""
+    if not isinstance(schedule, CheckTimes):
+        return schedule, schedule
+    seconds = [value.hour * 3600 + value.minute * 60 for value in schedule.times]
+    following = seconds[1:] + [seconds[0] + _SECONDS_PER_DAY]
+    gap = min(later - earlier for earlier, later in zip(seconds, following))
+    return _SECONDS_PER_DAY / len(seconds), gap
+
+
+def is_faster(job: Schedule, store: Schedule) -> bool:
+    """Tell whether a job schedule breaks its store's floor.
+
+    Args:
+        job: Schedule asked for.
+        store: Schedule of the job's store.
+
+    Returns:
+        ``True`` when ``job`` runs more often on average, or ever runs closer to
+        its previous run than ``store`` does. Gaps are measured across midnight.
+    """
+    return any(a < b for a, b in zip(_average_and_gap(job), _average_and_gap(store)))
+
+
+def every_nth(store: Schedule, n: int) -> Schedule:
+    """Return the schedule that runs ``n`` times less often than ``store``.
+
+    Args:
+        store: Schedule of the store.
+        n: Positive divisor of the store's frequency.
+
+    Returns:
+        Every ``n``-th check time, starting with the first, or ``n`` times the
+        interval.
+    """
+    if isinstance(store, CheckTimes):
+        return CheckTimes(store.times[::n], store.timezone)
+    return store * n
+
+
 @dataclass(frozen=True)
 class SchedulingDefaults:
     """Factory-default scrape schedule, global and per store."""
@@ -60,6 +107,7 @@ class SchedulingDefaults:
     default_interval_seconds: float
     store_interval_seconds: dict[str, float] = field(default_factory=dict)
     store_check_times: dict[str, CheckTimes] = field(default_factory=dict)
+    timezone: str | None = None
 
     def for_store(self, store_key: str) -> float:
         """Return the store's interval; with check times, the average one."""
@@ -97,42 +145,64 @@ def load_scheduling_defaults(config_path: Path | str = CONFIG_PATH) -> Schedulin
             f"'stores' in '{path}' must be a mapping of store_key -> seconds or check times."
         )
 
+    zone = data.get("timezone")
     intervals: dict[str, float] = {}
     check_times: dict[str, CheckTimes] = {}
     for key, value in stores_raw.items():
         store = str(key).strip().lower()
-        if isinstance(value, list):
-            check_times[store] = _parse_check_times(value, data.get("timezone"), path, store)
+        schedule = parse_schedule(value, zone, f"'{path}', store '{store}'")
+        if isinstance(schedule, CheckTimes):
+            check_times[store] = schedule
         else:
-            # Zero or less would make the store due on every scheduler tick.
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
-                raise ValueError(
-                    f"'{path}', store '{store}': {value!r} is neither a positive number "
-                    "of seconds nor a list of times."
-                )
-            intervals[store] = float(value)
+            intervals[store] = schedule
 
     return SchedulingDefaults(
         default_interval_seconds=float(data["default_interval_seconds"]),
         store_interval_seconds=intervals,
         store_check_times=check_times,
+        timezone=str(zone) if zone else None,
     )
 
 
-def _parse_check_times(values: list[Any], zone: Any, path: Path, store: str) -> CheckTimes:
-    where = f"'{path}', store '{store}'"
-    if not values:
+def parse_schedule(value: Any, zone: Any, where: str) -> Schedule:
+    """Read one schedule value: seconds between runs or a list of daily times.
+
+    Args:
+        value: Raw YAML value.
+        zone: Time zone name of the check times; only a list needs it.
+        where: Prefix naming the setting in error messages.
+
+    Returns:
+        The interval in seconds, or the sorted and deduplicated check times.
+
+    Raises:
+        ValueError: If ``value`` is not a valid schedule.
+    """
+    if not isinstance(value, list):
+        # Zero or less would make the store due on every scheduler tick, and
+        # NaN or infinity would never run (both fail the comparison).
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not 0 < value <= _MAX_INTERVAL_SECONDS
+        ):
+            raise ValueError(
+                f"{where}: {value!r} is neither a positive number of seconds "
+                "nor a list of times."
+            )
+        return float(value)
+    if not value:
         raise ValueError(f"{where}: the list of check times is empty.")
-    for value in values:
+    for item in value:
         # PyYAML reads an unquoted 10:30 as the integer 630.
-        if not isinstance(value, str):
-            raise ValueError(f"{where}: check time {value!r} is not a string; quote it.")
-        if not _HH_MM.fullmatch(value):
-            raise ValueError(f'{where}: check time {value!r} must be "HH:MM".')
+        if not isinstance(item, str):
+            raise ValueError(f"{where}: check time {item!r} is not a string; quote it.")
+        if not _HH_MM.fullmatch(item):
+            raise ValueError(f'{where}: check time {item!r} must be "HH:MM".')
     if not zone:
         raise ValueError(f"{where}: check times need a top-level 'timezone'.")
     try:
         ZoneInfo(str(zone))
     except (KeyError, ValueError) as exc:
         raise ValueError(f"{where}: unknown timezone {zone!r}.") from exc
-    return CheckTimes(tuple(time.fromisoformat(value) for value in sorted(set(values))), str(zone))
+    return CheckTimes(tuple(time.fromisoformat(item) for item in sorted(set(value))), str(zone))

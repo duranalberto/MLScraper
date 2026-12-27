@@ -45,7 +45,8 @@ introduced later: `searches.schedule_interval_seconds`,
      archived jobs), `is_first_run`, `query_text`, `resolved_url`,
      `filter_config` (JSON), `last_status`, `blocked_reason`, `last_synced_at`,
      and `schedule_interval_seconds` (nullable job-level scheduling override;
-     `NULL` inherits the store/system default, see
+     `NULL` inherits the store/system default, and a value faster than the store
+     is ignored, see
      [CONFIGURATION.md](CONFIGURATION.md#scheduling-and-notification-overrides)).
 5. **`search_articles`**: Many-to-many join table (`PRIMARY KEY (search_id, article_id)`)
    recording per-search `status`, `hold_misses`, `first_seen_at`, and `last_seen_at`.
@@ -103,7 +104,8 @@ Each in-memory `Article` (`shared/articles/article.py`) exposes:
   transitions, capped at `MAX_HISTORY = 100`.
 - `hold_misses`: consecutive missing-item reconciliation counter. A product
   is treated as gone after three missed runs; with the shipped check times that
-  is about 1 day for `lv` and 1.5 days for `ph`.
+  is about 1 day for `lv` and 1.5 days for `ph`, and 3 days for a job that runs
+  once a day.
 
 ### Strict Status Dominance Across Searches
 

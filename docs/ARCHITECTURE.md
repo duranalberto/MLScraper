@@ -21,8 +21,12 @@ observer notification system, and an HTTP + WebSocket API for the website
    in [CONFIGURATION.md](CONFIGURATION.md#scheduling-and-notification-overrides)
    — and is either a store's daily check times or an interval, so jobs on the
    same provider can run on different schedules. Next runs are recomputed on
-   every tick. Last attempts and their results are restored from the database at
-   startup, so a restart does not re-scrape. Due jobs start least recently
+   every tick. A job's `jobs.yaml` `importance`/`overrides` are parsed by the
+   loader, its delays are applied to the motor by the registry, and `Scrapper`
+   registers its rule with `SettingsResolver`, which keeps the schedule at or
+   above the store's floor. Last attempts and their results are restored from the database at
+   startup, so a restart does not re-scrape. Due jobs without a rule start before
+   those with one, each group least recently
    attempted first (ties keep config order), spaced by `JOB_DELAY_RANGE`. A
    failed check-time run is retried a bounded number of times. A job under a
    cooldown is not due before it ends, and a store pause holds every job of that

@@ -6,6 +6,7 @@ paginated history, and the live WebSocket feed.
 
 from __future__ import annotations
 
+import math
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query, WebSocket, WebSocketDisconnect
@@ -47,6 +48,7 @@ def _job_out(backend: PersistenceBackend, search: SearchRecord) -> JobOut:
             search.provider, search.id
         ),
         **check_time_fields(search.provider, search.id),
+        importance=resolver.get_job_importance(search.id),
     )
 
 
@@ -109,6 +111,7 @@ def get_job(search_id: int) -> JobDetailOut:
             search.provider, search.id
         ),
         **check_time_fields(search.provider, search.id),
+        importance=resolver.get_job_importance(search.id),
         schedule_interval_seconds_override=backend.get_job_schedule(search.id),
         is_first_run=search.is_first_run,
         last_synced_at=search.last_synced_at,
@@ -119,8 +122,21 @@ def get_job(search_id: int) -> JobDetailOut:
 @router.patch("/api/jobs/{search_id}/settings", response_model=JobDetailOut)
 def update_job_settings(search_id: int, payload: SettingsIn) -> JobDetailOut:
     backend = require_backend()
-    _get_search_or_404(backend, search_id)
+    search = _get_search_or_404(backend, search_id)
     resolver = get_settings_resolver()
+
+    interval = payload.schedule_interval_seconds
+    if interval is not None:
+        # Checked before any write, so a refused request changes nothing.
+        minimum = resolver.get_schedule_interval(search.provider)
+        if interval < minimum:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "This job cannot run more often than its store. "
+                    f"Use at least {math.ceil(minimum)} seconds or reset to default."
+                ),
+            )
 
     if "schedule_interval_seconds" in payload.model_fields_set:
         backend.set_job_schedule(search_id, payload.schedule_interval_seconds)

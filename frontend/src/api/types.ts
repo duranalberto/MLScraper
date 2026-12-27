@@ -65,6 +65,7 @@ export interface JobOut {
   /** Daily check times; `null` while an interval is in effect. */
   check_times?: string[] | null
   check_timezone?: string | null
+  importance?: string | null
 }
 
 export interface JobDetailOut extends JobOut {

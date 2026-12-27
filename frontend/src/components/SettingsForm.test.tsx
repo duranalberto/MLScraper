@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { axe } from 'vitest-axe'
 import SettingsForm from './SettingsForm'
+import { ApiError } from '../api/client'
 import type { JobDetailOut, SettingsIn } from '../api/types'
 
 afterEach(() => {
@@ -129,5 +130,68 @@ describe('SettingsForm', () => {
     expect(screen.getByText(/Minimum 15 seconds/)).toHaveTextContent(
       'Currently inherited: checks at 10:30, 20:30 (Mexico City time). An override replaces them with a fixed interval.',
     )
+  })
+
+  it("shows the server's refusal under the interval field", async () => {
+    const detail = 'This job cannot run more often than its store.'
+    const onSubmit = vi.fn().mockRejectedValue(new ApiError(400, 'Bad Request', { detail }))
+    render(<SettingsForm scope="job" initial={BASE_JOB} onSubmit={onSubmit} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Override' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(detail)
+    fireEvent.click(screen.getByRole('button', { name: 'Reset to default' }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('clears a refusal on the next accepted save', async () => {
+    const onSubmit = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError(400, 'Bad Request', { detail: 'Too fast.' }))
+      .mockResolvedValue(undefined)
+    render(<SettingsForm scope="job" initial={BASE_JOB} onSubmit={onSubmit} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Override' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Too fast.')
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+    expect(onSubmit).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows nothing under the interval when the server fails for another reason', async () => {
+    const detail = 'Database unavailable.'
+    const onSubmit = vi.fn().mockRejectedValue(new ApiError(503, 'Unavailable', { detail }))
+    render(<SettingsForm scope="job" initial={BASE_JOB} onSubmit={onSubmit} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Override' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled())
+    await expect(screen.findByRole('alert', undefined, { timeout: 200 })).rejects.toThrow()
+  })
+
+  it('shows nothing under the interval for a refusal without a text message', async () => {
+    const detail = [{ msg: 'field required' }]
+    const onSubmit = vi.fn().mockRejectedValue(new ApiError(422, 'Unprocessable', { detail }))
+    render(<SettingsForm scope="job" initial={BASE_JOB} onSubmit={onSubmit} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Override' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled())
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('rounds the prefilled interval up so it is never under the floor', () => {
+    const job: JobDetailOut = { ...BASE_JOB, resolved_schedule_interval_seconds: 6646.15 }
+    render(<SettingsForm scope="job" initial={job} onSubmit={vi.fn()} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Override' }))
+
+    const input = screen.getByLabelText(/seconds between scraper runs/i) as HTMLInputElement
+    expect(input.value).toBe('6647')
   })
 })

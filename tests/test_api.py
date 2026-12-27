@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
 
 from app import app
+from shared.config.job_rules import JobRule
 from shared.config.scheduling import CheckTimes, SchedulingDefaults
 from shared.settings.resolver import SettingsResolver, set_settings_resolver
 from utils.db import SQLitePersistenceBackend, set_persistence_backend
@@ -99,13 +100,13 @@ class JobsApiTests(ApiTestCase):
 
         patch_response = self.client.patch(
             f"/api/jobs/{search_id}/settings",
-            json={"schedule_interval_seconds": 30},
+            json={"schedule_interval_seconds": 900},
         )
 
         self.assertEqual(patch_response.status_code, 200)
         body = patch_response.json()
-        self.assertEqual(body["schedule_interval_seconds_override"], 30)
-        self.assertEqual(body["resolved_schedule_interval_seconds"], 30)
+        self.assertEqual(body["schedule_interval_seconds_override"], 900)
+        self.assertEqual(body["resolved_schedule_interval_seconds"], 900)
 
         # The store itself is unaffected by the job-level override.
         store_body = self.client.get("/api/stores/az").json()
@@ -269,9 +270,9 @@ class CheckTimesApiTests(ApiTestCase):
     def test_check_times_are_null_under_an_override_and_return_when_cleared(self) -> None:
         url = f"/api/jobs/{self.search_id}/settings"
 
-        body = self.client.patch(url, json={"schedule_interval_seconds": 60}).json()
+        body = self.client.patch(url, json={"schedule_interval_seconds": 86400}).json()
         self.assertEqual(self.fields(body), (None, None))
-        self.assertEqual(body["resolved_schedule_interval_seconds"], 60)
+        self.assertEqual(body["resolved_schedule_interval_seconds"], 86400)
 
         body = self.client.patch(url, json={"schedule_interval_seconds": None}).json()
         self.assertEqual(self.fields(body), self.CHECKED)
@@ -279,6 +280,76 @@ class CheckTimesApiTests(ApiTestCase):
         self.client.patch("/api/stores/ph/settings", json={"schedule_interval_seconds": 900})
         for body in self.bodies():
             self.assertEqual(self.fields(body), (None, None))
+
+
+class JobFloorApiTests(ApiTestCase):
+    """``ph`` is checked at 10:30 and 20:30, so its floor is 43200 seconds."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        times = CheckTimes((time(10, 30), time(20, 30)), "America/Mexico_City")
+        self.resolver = SettingsResolver(
+            backend=self.backend,
+            scheduling_defaults=SchedulingDefaults(
+                default_interval_seconds=400, store_check_times={"ph": times}
+            ),
+        )
+        set_settings_resolver(self.resolver)
+        self.search_id = self.backend.upsert_search(
+            provider="ph", job_id="job-1", storage_path="ph/job-1.json"
+        ).id
+        self.url = f"/api/jobs/{self.search_id}/settings"
+
+    def test_a_too_fast_interval_is_refused_and_nothing_is_written(self) -> None:
+        response = self.client.patch(
+            self.url,
+            json={
+                "schedule_interval_seconds": 43199,
+                "notification_rules": [{"event_type": "new_item", "mode": "off"}],
+            },
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.json()["detail"],
+            "This job cannot run more often than its store. "
+            "Use at least 43200 seconds or reset to default.",
+        )
+        self.assertIsNone(self.backend.get_job_schedule(self.search_id))
+        self.assertEqual(self.backend.list_job_notification_rules(self.search_id), [])
+
+    def test_the_minimum_is_rounded_up(self) -> None:
+        with patch.object(self.resolver, "get_schedule_interval", return_value=6646.15):
+            response = self.client.patch(self.url, json={"schedule_interval_seconds": 6646})
+
+        self.assertIn("at least 6647 seconds", response.json()["detail"])
+
+    def test_the_store_value_is_accepted_and_null_clears(self) -> None:
+        response = self.client.patch(self.url, json={"schedule_interval_seconds": 43200})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.backend.get_job_schedule(self.search_id), 43200)
+
+        response = self.client.patch(self.url, json={"schedule_interval_seconds": None})
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(self.backend.get_job_schedule(self.search_id))
+
+    def test_a_store_interval_is_not_checked(self) -> None:
+        response = self.client.patch(
+            "/api/stores/ph/settings", json={"schedule_interval_seconds": 60}
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+    def test_job_responses_include_the_importance(self) -> None:
+        def importances() -> list:
+            return [
+                self.client.get("/api/stores/ph/jobs").json()[0]["importance"],
+                self.client.get(f"/api/jobs/{self.search_id}").json()["importance"],
+            ]
+
+        self.assertEqual(importances(), [None, None])
+        self.resolver.set_job_rule(self.search_id, JobRule("low", check_every=2))
+        self.assertEqual(importances(), ["low", "low"])
 
 
 class ArticlesApiTests(ApiTestCase):

@@ -6,6 +6,24 @@
 # All providers support `job_id`, `url`, and `query`. Non-blank `url` values
 # bypass generated provider option logic and are used unchanged.
 #
+# Optional, any provider: run a job less often or wait longer than its store.
+# The store is the floor; see docs/CONFIGURATION.md.
+#   importance: a level defined under importance_levels
+#   overrides: schedule, page_delay_range, job_delay_range
+#
+# importance_levels:
+#   low:     {check_every: 2, delay_factor: 1.5}
+#   minimal: {check_every: 6, delay_factor: 2}
+#
+# - provider: ph
+#   job_id: Example
+#   query: example
+#   importance: low
+#   overrides:
+#     schedule: ["10:30"]        # or seconds
+#     page_delay_range: [20, 40]
+#     job_delay_range: [300, 600]
+#
 # Providers
 # ─────────
 #   ml  →  MercadoLibre

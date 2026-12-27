@@ -71,6 +71,9 @@ class Scrapper:
         self._limiter = ProviderConcurrencyLimiter(logger=logger, on_change=self._refresh_health)
         self._health_tracker.set_job_counts(Counter(motor.provider_key for motor in self.motors))
         for motor in self.motors:
+            rule = getattr(motor, "job_rule", None)
+            if rule is not None:
+                self.settings_resolver.set_job_rule(motor.search_id, rule)
             self._motors_by_provider.setdefault(motor.provider_key, []).append(motor)
             self._limiter.configured_limit(motor.provider_key, motor.CONCURRENCY_LIMIT)
             self._health_tracker.ensure_cycle(motor.provider_key)
@@ -287,8 +290,16 @@ class Scrapper:
         )
         self._refresh_health()
 
-        # Least recently attempted first; the sort is stable and the semaphore FIFO.
-        ordered = sorted(due_motors, key=lambda motor: getattr(motor, "last_attempt_at", ""))
+        # Jobs with a rule start last, so a block caused by one cannot hold up the
+        # others; within each group the least recently attempted goes first. The
+        # sort is stable and the semaphore FIFO.
+        ordered = sorted(
+            due_motors,
+            key=lambda motor: (
+                getattr(motor, "job_rule", None) is not None,
+                getattr(motor, "last_attempt_at", ""),
+            ),
+        )
         await asyncio.gather(*(self._limiter.run(motor, self._broadcast) for motor in ordered))
 
         now = time()

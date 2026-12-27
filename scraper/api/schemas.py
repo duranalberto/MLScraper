@@ -63,6 +63,7 @@ class JobOut(BaseModel):
     resolved_schedule_interval_seconds: float
     check_times: Optional[list[str]] = None
     check_timezone: Optional[str] = None
+    importance: Optional[str] = None
 
 
 class JobDetailOut(JobOut):

@@ -145,6 +145,7 @@ export default function Store() {
                     {job.check_times
                       ? formatCheckTimes(job.check_times, job.check_timezone)
                       : `${job.resolved_schedule_interval_seconds}s`}
+                    {job.importance ? ` · importance: ${job.importance}` : ''}
                   </span>
                 </div>
                 <span className="shrink-0">

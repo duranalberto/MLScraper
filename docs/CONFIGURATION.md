@@ -64,6 +64,53 @@ See [Liverpool](LIVERPOOL.md) for the page catalogue and URL validation notes.
 See [Palacio de Hierro](PALACIO_DE_HIERRO.md) for generated page and search URL
 rules.
 
+### Importance levels and job overrides
+
+A job can run less often and/or wait longer than its store, through a named
+level, its own values, or both. All of these keys are optional:
+
+```yaml
+importance_levels:
+  low:     {check_every: 2, delay_factor: 1.5}
+  minimal: {check_every: 6, delay_factor: 2}
+jobs:
+  - provider: ph
+    job_id: Example
+    query: example
+    importance: low
+    overrides:
+      schedule: ["10:30"]        # or seconds between runs
+      page_delay_range: [20, 40]
+      job_delay_range: [300, 600]
+```
+
+- `check_every` (integer, at least 1) runs every n-th store check time, starting
+  with the first, or multiplies a store interval by n.
+- `delay_factor` (number, at least 1) multiplies both ends of
+  `PAGE_DELAY_RANGE` and `JOB_DELAY_RANGE`. A store range of `[0, 0]`, such as
+  the Mercado Libre job delay, stays zero.
+- Both default to 1 and go up to 1,000,000. Level names are case-sensitive. A key set to `null` counts
+  as not set. The keys also apply to jobs with an explicit `url`.
+- `overrides.schedule` has the format of a `stores:` entry in
+  `config/scheduling.yaml` and uses its top-level `timezone`. Seconds go up to
+  1,000,000,000.
+
+**The store is the floor.** A job schedule may not average more runs than its
+store, or ever run closer to the previous run (across midnight too). A delay
+range may not start or end below the store's range.
+
+Precedence:
+
+- Schedule: Settings page interval > `overrides.schedule` > level > store.
+- Delays: `overrides` > level > store.
+
+A value that breaks the floor or is malformed never drops the job: it is logged
+once and that one setting uses the **store** value, not the level's. A Settings
+page interval faster than the store counts as not set. A level follows a store
+override set or cleared from the web UI. Entry keys that the provider does not
+take, including `schedule` or a delay range outside `overrides`, are warned
+about.
+
 On-demand URL preview:
 
 ```bash
@@ -139,8 +186,10 @@ below.
 ## Scheduling and notification overrides
 
 Two settings can be customized per **system** (factory default), per
-**store**, and per **job** (search), with the more specific level winning:
-job override > store override > system default.
+**store**, and per **job** (search). For notification rules the more specific
+level wins: job override > store override > system default. A job's schedule
+follows the same order but cannot be faster than its store; see
+[Importance levels and job overrides](#importance-levels-and-job-overrides).
 
 - **Scheduling frequency**: how often a job's search re-runs.
 - **Notification rules**: whether a `new_item` or `price_drop` event pushes a
@@ -156,12 +205,13 @@ like any other config file:
   `price_drop`), each with a `mode` (`off` | `always` | `threshold`) and, for
   `threshold`, a `threshold_percent`. See `shared/config/notifications.py`.
 
-Store- and job-level **overrides** are *not* in YAML — they live in the
+Store- and job-level **overrides** edited from the website live in the
 database (`stores`, `searches.schedule_interval_seconds`,
 `store_notification_rules`, `job_notification_rules`; see
 [DATA_MODEL.md](DATA_MODEL.md)) because the website's settings panels read
 and write them live, and a database is the safe place for concurrent writes
-that must persist across restarts.
+that must persist across restarts. A job's `importance` and `overrides` keys are
+the exception: they are read from `config/jobs.yaml` at startup.
 
 ### Check times
 
@@ -189,8 +239,9 @@ started less than 60 minutes before a check time covers that check, so keep the
 times more than an hour apart. Missed checks become one run. A time skipped by a
 DST change runs shifted by the gap, and a repeated time runs once.
 
-A job override beats a store override, which beats the check times. Overrides
-are always intervals; clearing one brings the check times back. See
+A store override beats the check times, and a job's Settings page interval or
+`jobs.yaml` rule applies on top without going faster. Settings page overrides
+are always intervals; clearing one brings the inherited schedule back. See
 [OPERATIONS.md](OPERATIONS.md#restarts-and-retries) for restarts and retries.
 
 All three levels are resolved by `shared/settings/resolver.py::SettingsResolver`,

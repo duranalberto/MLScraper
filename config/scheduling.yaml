@@ -7,8 +7,9 @@
 # `default_interval_seconds` applies to any store that has no entry under
 # `stores:` below. A store or an individual job can further override these
 # values at runtime via the API with an interval; those overrides live in the
-# database, not here. See docs/CONFIGURATION.md for the full system -> store ->
-# job override hierarchy.
+# database, not here. A job can also be slowed down in config/jobs.yaml, and
+# never runs faster than its store. See docs/CONFIGURATION.md for the full
+# system -> store -> job override hierarchy.
 timezone: America/Mexico_City
 default_interval_seconds: 400
 stores:

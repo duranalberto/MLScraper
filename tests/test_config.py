@@ -278,6 +278,16 @@ class SchedulingConfigTests(unittest.TestCase):
                 self.assertIn("scheduling.yaml", str(raised.exception))
                 self.assertIn("'ph'", str(raised.exception))
 
+    def test_the_timezone_is_exposed(self) -> None:
+        self.assertEqual(load_scheduling(self.HEADER).timezone, "America/Mexico_City")
+        self.assertIsNone(load_scheduling("default_interval_seconds: 400\n").timezone)
+
+    def test_non_finite_store_intervals_are_rejected(self) -> None:
+        for value in (".nan", ".inf"):
+            with self.subTest(value):
+                with self.assertRaisesRegex(ValueError, "positive"):
+                    load_scheduling(self.HEADER + f"stores:\n  ph: {value}\n")
+
     def test_a_list_requires_a_known_timezone(self) -> None:
         for name, zone in (("missing", ""), ("unknown", "timezone: Mars/Olympus\n")):
             with self.subTest(name):

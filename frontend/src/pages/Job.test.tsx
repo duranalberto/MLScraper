@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { http, HttpResponse } from 'msw'
@@ -233,6 +233,51 @@ describe('Job page schedule', () => {
     renderJobAt('/stores/ml/jobs/xbox-series-x')
 
     expect(await screen.findByText(text)).toBeInTheDocument()
+  })
+})
+
+describe('Job page importance and refusals', () => {
+  function mockJob(detail: JobDetailOut) {
+    server.use(
+      http.get('http://localhost/api/stores/:storeKey/jobs', () => HttpResponse.json([JOB])),
+      http.get('http://localhost/api/jobs/:searchId', () => HttpResponse.json(detail)),
+      http.get('http://localhost/api/jobs/:searchId/results', () =>
+        HttpResponse.json({ items: [], next_cursor: null }),
+      ),
+    )
+  }
+
+  it('shows the importance only when the job has one', async () => {
+    mockJob({ ...JOB_DETAIL, importance: 'low' })
+    renderJobAt('/stores/ml/jobs/xbox-series-x')
+    expect(await screen.findByText('Importance: low')).toBeInTheDocument()
+
+    cleanup()
+    mockJob({ ...JOB_DETAIL, importance: null })
+    renderJobAt('/stores/ml/jobs/xbox-series-x')
+    expect(await screen.findByText('Every 5 min')).toBeInTheDocument()
+    expect(screen.queryByText(/importance/i)).not.toBeInTheDocument()
+  })
+
+  it("keeps the panel open and shows the server's message when a save is refused", async () => {
+    const detail = 'Use at least 43200 seconds or reset to default.'
+    mockJob(JOB_DETAIL)
+    server.use(
+      http.patch('http://localhost/api/jobs/:searchId/settings', () =>
+        HttpResponse.json({ detail }, { status: 400 }),
+      ),
+    )
+    renderJobAt('/stores/ml/jobs/xbox-series-x')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Job settings' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Override' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+
+    const dialog = screen.getByRole('dialog')
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(detail)
+    // Once under the field and once as the toast description.
+    await waitFor(() => expect(screen.getAllByText(detail)).toHaveLength(2))
+    expect(screen.queryByText('Check your connection and try again.')).not.toBeInTheDocument()
   })
 })
 

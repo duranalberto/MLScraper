@@ -153,6 +153,19 @@ describe('Store page', () => {
     expect(screen.queryByText(/300s/)).not.toBeInTheDocument()
   })
 
+  it('shows the importance on a job row only when the job has one', async () => {
+    mockStoreEndpoints({
+      jobs: [
+        { ...JOB, importance: 'low' },
+        { ...JOB, search_id: 2, job_id: 'ps5', query_text: 'ps5', importance: null },
+      ],
+    })
+    renderShellAt('/stores/ml')
+
+    expect(await screen.findByText(/300s · importance: low/)).toBeInTheDocument()
+    expect(screen.getAllByText(/importance/)).toHaveLength(1)
+  })
+
   it('navigates to the job route when a job row is clicked', async () => {
     mockStoreEndpoints()
     mockJobDetailEndpoints(JOB)

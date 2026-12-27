@@ -70,6 +70,8 @@ Runtime configuration lives in `config/`:
 
 Scheduling and notification defaults can be overridden per store and per job
 from the web UI; those overrides are stored in the database.
+A job can also run less often than its store through `importance` and
+`overrides` in `config/jobs.yaml`.
 
 Copy the Telegram example only if you want notifications:
 

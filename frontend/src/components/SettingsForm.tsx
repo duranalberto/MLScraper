@@ -23,6 +23,7 @@ import { useForm, useWatch, type Resolver } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import clsx from 'clsx'
 import { LiveRegion } from './LiveRegion'
+import { ApiError, apiErrorDetail } from '../api/client'
 import { formatCheckTimes } from '../lib/formatCheckTimes'
 import type { JobDetailOut, NotificationRuleIn, SettingsIn, StoreDetailOut } from '../api/types'
 import {
@@ -93,6 +94,9 @@ export default function SettingsForm({ scope, initial, onSubmit }: SettingsFormP
   const scheduleOverrideEnabled = useWatch({ control, name: 'scheduleOverrideEnabled' })
   const notificationRules = useWatch({ control, name: 'notificationRules' })
 
+  // The server's refusal of the last submitted interval.
+  const [intervalRefusal, setIntervalRefusal] = useState<string>()
+
   const scheduleFieldId = useId()
   const thresholdLiveRegionId = useId()
 
@@ -117,16 +121,18 @@ export default function SettingsForm({ scope, initial, onSubmit }: SettingsFormP
   function handleEnableOverride() {
     setValue('scheduleOverrideEnabled', true, { shouldValidate: true })
     if (!Number.isInteger(getValues('scheduleIntervalSeconds'))) {
-      setValue('scheduleIntervalSeconds', Math.round(resolvedSeconds), { shouldValidate: true })
+      setValue('scheduleIntervalSeconds', Math.ceil(resolvedSeconds), { shouldValidate: true })
     }
   }
 
   function handleResetToDefault() {
+    setIntervalRefusal(undefined)
     setValue('scheduleOverrideEnabled', false, { shouldValidate: true })
     setValue('scheduleIntervalSeconds', resolvedSeconds, { shouldValidate: true })
   }
 
-  const submit = handleSubmit((values) => {
+  const submit = handleSubmit(async (values) => {
+    setIntervalRefusal(undefined)
     const payload: SettingsIn = {
       notification_rules: values.notificationRules.map(
         (rule): NotificationRuleIn => ({
@@ -153,7 +159,15 @@ export default function SettingsForm({ scope, initial, onSubmit }: SettingsFormP
     // Otherwise there was never an override and the user left it alone, so
     // the key is omitted entirely and the server leaves it untouched.
 
-    return onSubmit(payload)
+    try {
+      await onSubmit(payload)
+    } catch (error) {
+      // The caller reports the failure; only a refused interval is shown here.
+      const refused = error instanceof ApiError && error.status === 400
+      if (refused && typeof payload.schedule_interval_seconds === 'number') {
+        setIntervalRefusal(apiErrorDetail(error))
+      }
+    }
   })
 
   return (
@@ -227,6 +241,11 @@ export default function SettingsForm({ scope, initial, onSubmit }: SettingsFormP
         {errors.scheduleIntervalSeconds && (
           <p className="text-xs text-danger" role="alert">
             {errors.scheduleIntervalSeconds.message}
+          </p>
+        )}
+        {intervalRefusal && (
+          <p className="text-xs text-danger" role="alert">
+            {intervalRefusal}
           </p>
         )}
       </fieldset>

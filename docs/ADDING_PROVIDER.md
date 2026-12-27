@@ -13,7 +13,8 @@ needs multiple parsing modes or pagination helpers.
    in the provider's `parser.py` and set it as the motor's `PAGE_STRATEGY`.
 5. Add a factory function to `scraper/jobs/factories.py` and key it by the
    provider's short key in `DEFAULT_FACTORIES`. Factory signatures must
-   include `job_id`, `url`, and `query`.
+   include `job_id`, `url`, and `query`, and name every other option: keys only
+   taken by `**_` are reported as unknown when jobs load.
 6. Add any enum coercion needed by YAML jobs to `_PROVIDER_FIELD_COERCERS` in
    `scraper/jobs/loader.py`.
 7. Register the store key where stores are listed:
