@@ -9,6 +9,7 @@ from fastapi import FastAPI, HTTPException
 from uvicorn import run as uvicorn_run
 
 from scraper.api.routers import articles as articles_router
+from scraper.api.routers import deals as deals_router
 from scraper.api.routers import jobs as jobs_router
 from scraper.api.routers import stores as stores_router
 from scraper.jobs.loader import DEFAULT_CONFIG_PATH
@@ -83,6 +84,7 @@ app = FastAPI(lifespan=lifespan)
 app.include_router(stores_router.router)
 app.include_router(jobs_router.router)
 app.include_router(articles_router.router)
+app.include_router(deals_router.router)
 
 
 @app.get("/health")

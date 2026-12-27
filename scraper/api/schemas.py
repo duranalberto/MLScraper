@@ -78,6 +78,15 @@ class JobDetailOut(JobOut):
     notification_rules: list[NotificationRuleOut]
 
 
+class DealOut(BaseModel):
+    article_id: int
+    provider: str
+    title: str
+    price: float
+    old_price: float
+    percent_below: float
+
+
 class ArticleSummaryOut(BaseModel):
     article_id: int
     identifier: str

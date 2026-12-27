@@ -35,6 +35,7 @@ from .dialect import SqlDialect
 from .models import (
     MAX_DB_HISTORY,
     BlockCooldownRecord,
+    DealKind,
     NotificationEventRecord,
     NotificationRuleRecord,
     ResultsAvailability,
@@ -73,6 +74,27 @@ _PREVIOUS_PRICE_JOIN = """
         WHERE h.article_id = a.id AND h.price IS NOT NULL
     )
 """
+
+
+# Per kind: the old price, the join that supplies it and the kind's own condition.
+# For drops, the current price took effect at the first history row after the
+# priced one (only title changes write those), else at the last update.
+_DEAL_SOURCES: dict[DealKind, tuple[str, str, str]] = {
+    "drops": (
+        "prev.price",
+        _PREVIOUS_PRICE_JOIN,
+        """COALESCE(
+            (SELECT h.recorded_at FROM article_history h
+             WHERE h.article_id = a.id AND h.id > prev.id
+             ORDER BY h.id LIMIT 1),
+            a.last_updated
+        ) >= {p}""",
+    ),
+    "lowest": ("a.highest_price", "", "a.price <= a.lowest_price"),
+}
+
+# Highest prices above this are placeholders, not real prices.
+_MAX_DEAL_PRICE = 1_000_000
 
 
 def _to_dict(row: Any) -> dict[str, Any]:
@@ -678,6 +700,72 @@ class RelationalPersistenceBackend(ABC):
             last = page[-1]
             return page, _encode_page_cursor(str(last["last_seen_at"]), int(last["article_id"]))
         return page, _encode_offset_cursor(sort, availability, offset + limit)
+
+    def list_deals(
+        self,
+        kind: DealKind,
+        *,
+        since: str,
+        min_percent: float,
+        provider: str | None = None,
+        limit: int = 12,
+    ) -> list[dict[str, Any]]:
+        """Return deals on active products of enabled searches, largest percentage first.
+
+        Args:
+            kind: ``drops`` for products whose latest price change is a drop,
+                ``lowest`` for products at their lowest recorded price.
+            since: Oldest drop to list, as a stored local time. Only ``drops``
+                uses it.
+            min_percent: Smallest unrounded percentage below the old price.
+            provider: Store key to limit the list to.
+            limit: Maximum number of rows.
+
+        Returns:
+            Rows with ``article_id``, ``provider``, ``title``, ``price`` and
+            ``old_price``.
+        """
+        self.ensure_schema()
+        p = self._dialect.placeholder
+        old_price, join, condition = _DEAL_SOURCES[kind]
+        # Whole cents keep an exact percentage exact despite binary floats.
+        cut_cents = f"ROUND(({old_price} - a.price) * 100)"
+        old_cents = f"ROUND({old_price} * 100)"
+        where = [
+            "a.status = 'active'",
+            """EXISTS (
+                SELECT 1 FROM search_articles sa
+                JOIN searches s ON s.id = sa.search_id
+                WHERE sa.article_id = a.id AND sa.status = 'active' AND s.is_enabled = 1
+            )""",
+            "a.price > 0",
+            f"a.highest_price <= {p}",
+            f"{old_price} > a.price",
+            f"{cut_cents} * 100 >= {old_cents} * {p}",
+            condition.format(p=p),
+        ]
+        params: list[Any] = [_MAX_DEAL_PRICE, min_percent]
+        if kind == "drops":
+            params.append(since)
+        if provider:
+            where.append(f"a.provider = {p}")
+            params.append(provider)
+        params.append(limit)
+
+        with self._transaction() as cursor:
+            cursor.execute(
+                f"""
+                SELECT a.id AS article_id, a.provider, a.title, a.price,
+                       {old_price} AS old_price
+                FROM articles a
+                {join}
+                WHERE {" AND ".join(where)}
+                ORDER BY {cut_cents} * 1e0 / {old_cents} DESC, a.id DESC
+                LIMIT {p}
+                """,
+                params,
+            )
+            return [_to_dict(r) for r in cursor.fetchall()]
 
     def _upsert_search_article_cursor(
         self,

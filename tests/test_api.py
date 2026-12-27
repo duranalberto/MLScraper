@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import unittest
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
@@ -874,6 +874,292 @@ class StoreHealthApiTests(ApiTestCase):
         self._pause(self._search("b", provider="lv"), "14:00", provider="lv")
 
         self.assert_pause(None, False)
+
+
+class DealsApiTests(ApiTestCase):
+    """``GET /api/deals``; the app clock reads 2026-12-27 12:00."""
+
+    NOW = datetime(2026, 12, 27, 12)
+
+    def setUp(self) -> None:
+        super().setUp()
+        clock = patch("scraper.api.routers.deals.datetime")
+        clock.start().now.return_value = self.NOW
+        self.addCleanup(clock.stop)
+        self.searches: dict[str, int] = {}
+
+    def _ago(self, **delta: float) -> str:
+        return str(self.NOW - timedelta(**delta))
+
+    def _search(self, job_id: str = "on", provider: str = "az") -> int:
+        key = f"{provider}/{job_id}.json"
+        if key not in self.searches:
+            self.searches[key] = self.backend.upsert_search(
+                provider=provider, job_id=job_id, storage_path=key
+            ).id
+        return self.searches[key]
+
+    def _product(
+        self,
+        name: str,
+        price: float,
+        *,
+        before: float | None = None,
+        changed_at: str | None = None,
+        titled_at: tuple[str, ...] = (),
+        lowest: float | None = None,
+        highest: float | None = None,
+        provider: str = "az",
+        job_id: str = "on",
+        status: str = "active",
+        search_status: str = "active",
+    ) -> int:
+        """Store a product the way the scraper does.
+
+        ``before`` is the price until ``changed_at`` (default: one day ago); each
+        time in ``titled_at`` is a later title-only change.
+        """
+        changed_at = changed_at or self._ago(days=1)
+        first_seen = self._ago(days=60)
+        old = price if before is None else before
+        lowest = min(price, old) if lowest is None else lowest
+        highest = max(price, old) if highest is None else highest
+        article_id, _, _ = self.backend.insert_or_get_article(
+            provider=provider,
+            identifier=name,
+            title=name,
+            price=old,
+            initial_price=old,
+            lowest_price=lowest,
+            lowest_price_at=None,
+            highest_price=highest,
+            highest_price_at=None,
+            url=f"https://example.test/{name}",
+            status=status,
+            hold_misses=0,
+            created_at=first_seen,
+            last_updated=first_seen if before is not None else changed_at,
+            last_fetched_epoch=0.0,
+            search_id=self._search(job_id, provider),
+            search_status=search_status,
+        )
+        changes = [(price, name, {"datetime": first_seen, "price": old}, changed_at)]
+        if before is None:
+            changes = []
+        previous_at, title = changed_at, name
+        for index, at in enumerate(titled_at):
+            changes.append(
+                (price, f"{name} {index}", {"datetime": previous_at, "title": title}, at)
+            )
+            previous_at, title = at, f"{name} {index}"
+        for epoch, (new_price, new_title, entry, updated_at) in enumerate(changes, start=1):
+            updated, _ = self.backend.cas_update_article(
+                article_id=article_id,
+                new_title=new_title,
+                new_price=new_price,
+                lowest_price=lowest,
+                lowest_price_at=None,
+                highest_price=highest,
+                highest_price_at=None,
+                url=f"https://example.test/{name}",
+                status=status,
+                hold_misses=0,
+                last_updated=updated_at,
+                last_fetched_epoch=float(epoch),
+                history_entry=entry,
+            )
+            self.assertTrue(updated, "no history was written")
+        return article_id
+
+    def _deals(self, **params: object) -> list[dict]:
+        response = self.client.get("/api/deals", params=params)
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def _ids(self, **params: object) -> list[int]:
+        return [row["article_id"] for row in self._deals(**params)]
+
+    def test_drops_are_ranked_by_percentage_with_ties_by_newest_id(self) -> None:
+        ten = self._product("ten", 90.0, before=100.0)
+        fifty = self._product("fifty", 50.0, before=100.0)
+        twenty = self._product("twenty", 80.0, before=100.0)
+        twenty_too = self._product("twenty-too", 160.0, before=200.0)
+
+        self.assertEqual(self._ids(), [fifty, twenty_too, twenty, ten])
+        self.assertEqual(self._ids(kind="drops", limit=2), [fifty, twenty_too])
+
+    def test_row_fields_use_one_decimal(self) -> None:
+        article_id = self._product("third", 2.0, before=3.0)
+
+        self.assertEqual(
+            self._deals(),
+            [
+                {
+                    "article_id": article_id,
+                    "provider": "az",
+                    "title": "third",
+                    "price": 2.0,
+                    "old_price": 3.0,
+                    "percent_below": 33.3,
+                }
+            ],
+        )
+
+    def test_drops_skip_a_rise_and_a_price_equal_to_the_recorded_one(self) -> None:
+        self._product("rise", 120.0, before=100.0)
+        article_id = self._product("same", 90.0, before=200.0)
+        article = self.backend.get_article(article_id)
+        assert article is not None
+        updated, _ = self.backend.cas_update_article(
+            article_id=article_id,
+            new_title="same renamed",
+            new_price=90.0,
+            lowest_price=90.0,
+            lowest_price_at=None,
+            highest_price=200.0,
+            highest_price_at=None,
+            url=article["url"],
+            status="active",
+            hold_misses=0,
+            last_updated=self._ago(hours=1),
+            last_fetched_epoch=article["last_fetched_epoch"] + 1,
+            history_entry={"datetime": self._ago(days=1), "price": 90.0},
+        )
+        self.assertTrue(updated)
+
+        self.assertEqual(self._ids(min_percent=0), [])
+
+    def test_drop_window_starts_at_the_exact_cutoff(self) -> None:
+        inside = self._product("inside", 50.0, before=100.0, changed_at=self._ago(days=7))
+        self._product("outside", 50.0, before=100.0, changed_at=self._ago(days=7, seconds=1))
+
+        self.assertEqual(self._ids(days=7), [inside])
+
+    def test_title_changes_do_not_move_the_drop_date(self) -> None:
+        for titled_at in ((self._ago(days=1),), (self._ago(days=2), self._ago(days=1))):
+            with self.subTest(title_changes=len(titled_at)):
+                article_id = self._product(
+                    f"renamed-{len(titled_at)}",
+                    50.0,
+                    before=100.0,
+                    changed_at=self._ago(days=10),
+                    titled_at=titled_at,
+                )
+
+                self.assertNotIn(article_id, self._ids(days=7))
+                self.assertIn(article_id, self._ids(days=30))
+
+    def test_recent_drop_stays_listed_after_a_title_change(self) -> None:
+        article_id = self._product("renamed", 50.0, before=100.0, titled_at=(self._ago(hours=1),))
+
+        self.assertEqual(self._ids(), [article_id])
+
+    def test_drop_without_a_known_date_is_not_listed(self) -> None:
+        article_id = self._product("undated", 50.0, before=100.0)
+        with self.backend._transaction() as cursor:
+            cursor.execute("UPDATE articles SET last_updated = NULL WHERE id = ?", (article_id,))
+
+        self.assertEqual(self._ids(days=90), [])
+
+    def test_minimum_percentage_is_inclusive_and_uses_the_unrounded_value(self) -> None:
+        five = self._product("five", 950.0, before=1000.0)
+        cents = self._product("cents", 1.33, before=1.40)
+        self._product("four-nine", 951.0, before=1000.0)
+        self._product("rounds-to-five", 950.4, before=1000.0)
+
+        self.assertEqual(self._ids(), [cents, five])
+
+    def test_lowest_compares_with_the_highest_price_however_old(self) -> None:
+        article_id = self._product(
+            "low", 60.0, before=70.0, highest=100.0, changed_at=self._ago(days=400)
+        )
+
+        self.assertEqual(
+            self._deals(kind="lowest"),
+            [
+                {
+                    "article_id": article_id,
+                    "provider": "az",
+                    "title": "low",
+                    "price": 60.0,
+                    "old_price": 100.0,
+                    "percent_below": 40.0,
+                }
+            ],
+        )
+
+    def test_lowest_skips_products_above_their_lowest_or_never_changed(self) -> None:
+        self._product("above", 60.0, before=100.0, lowest=50.0)
+        self._product("unchanged", 60.0)
+
+        self.assertEqual(self._ids(kind="lowest"), [])
+        self.assertEqual(self._ids(kind="lowest", min_percent=0), [])
+
+    def test_lowest_is_ranked_and_filtered_by_percentage(self) -> None:
+        ten = self._product("ten", 90.0, before=100.0)
+        half = self._product("half", 50.0, before=100.0)
+        five = self._product("five", 1.33, before=1.40)
+        self._product("four-nine", 951.0, before=1000.0)
+
+        self.assertEqual(self._ids(kind="lowest"), [half, ten, five])
+
+    def test_placeholder_highest_prices_are_left_out(self) -> None:
+        limit = self._product("limit", 500.0, before=1_000_000.0)
+        self._product("over", 500.0, before=1_000_000.01)
+
+        for kind in ("drops", "lowest"):
+            with self.subTest(kind=kind):
+                self.assertEqual(self._ids(kind=kind), [limit])
+
+    def test_zero_prices_are_not_deals(self) -> None:
+        self._product("free-now", 0.0, before=100.0)
+        self._product("free-before", 30.0, before=0.0)
+
+        for kind in ("drops", "lowest"):
+            with self.subTest(kind=kind):
+                self.assertEqual(self._ids(kind=kind, min_percent=0), [])
+
+    def test_only_products_active_in_an_enabled_search_are_listed_once(self) -> None:
+        listed = self._product("listed", 50.0, before=100.0)
+        self._product("on-hold", 50.0, before=100.0, status="on_hold")
+        self._product("finished", 50.0, before=100.0, status="finished")
+        self._product("disabled-only", 50.0, before=100.0, job_id="off")
+        self._product("finished-here", 50.0, before=100.0, search_status="finished")
+        self._product("finished-here", 50.0, job_id="off")
+        self._product("listed", 50.0, job_id="also-on")
+        self.backend.mark_unlisted_searches_disabled({"az/on.json", "az/also-on.json"})
+
+        for kind in ("drops", "lowest"):
+            with self.subTest(kind=kind):
+                self.assertEqual(self._ids(kind=kind), [listed])
+
+    def test_store_filter(self) -> None:
+        amazon = self._product("amazon", 50.0, before=100.0)
+        liverpool = self._product("liverpool", 60.0, before=100.0, provider="lv")
+
+        for kind in ("drops", "lowest"):
+            with self.subTest(kind=kind):
+                self.assertEqual(self._ids(kind=kind, store="az"), [amazon])
+                self.assertEqual(self._ids(kind=kind, store=""), [amazon, liverpool])
+
+    def test_unknown_store_is_rejected(self) -> None:
+        response = self.client.get("/api/deals", params={"store": "bogus"})
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["detail"], "Unknown store 'bogus'.")
+
+    def test_out_of_range_parameters_are_rejected(self) -> None:
+        for params in (
+            {"kind": "bogus"},
+            {"days": 0},
+            {"days": 91},
+            {"min_percent": -1},
+            {"min_percent": 101},
+            {"limit": 0},
+            {"limit": 51},
+        ):
+            with self.subTest(params=params):
+                self.assertEqual(self.client.get("/api/deals", params=params).status_code, 422)
 
 
 class ArticlesApiTests(ApiTestCase):

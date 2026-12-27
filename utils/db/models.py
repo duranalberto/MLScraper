@@ -19,6 +19,7 @@ MAX_DB_HISTORY = 100
 
 ResultsSort = Literal["recent", "drop", "price_asc", "price_desc"]
 ResultsAvailability = Literal["all", "available"]
+DealKind = Literal["drops", "lowest"]
 
 
 # ---------------------------------------------------------------------------
@@ -452,6 +453,24 @@ class PersistenceBackend(Protocol):
 
     def list_searches_for_article(self, article_id: int) -> list[dict[str, Any]]:
         """Return every search (with per-search status) that ``article_id`` appears in."""
+        ...
+
+    def list_deals(
+        self,
+        kind: DealKind,
+        *,
+        since: str,
+        min_percent: float,
+        provider: str | None = None,
+        limit: int = 12,
+    ) -> list[dict[str, Any]]:
+        """Return deals on active products of enabled searches, largest percentage first.
+
+        ``drops`` lists products whose latest price change is a drop dated
+        ``since`` or later; ``lowest`` ignores ``since`` and lists products at
+        their lowest recorded price. Each row has ``article_id``, ``provider``,
+        ``title``, ``price`` and ``old_price``.
+        """
         ...
 
     def list_search_articles_page(

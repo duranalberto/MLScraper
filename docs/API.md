@@ -2,7 +2,7 @@
 
 HTTP + WebSocket API exposed by `app.py` for the website (home page = stores,
 store page, search/job page, article page). Mounted from
-`scraper/api/routers/` (`stores.py`, `jobs.py`, `articles.py`); the live feed
+`scraper/api/routers/` (`stores.py`, `jobs.py`, `articles.py`, `deals.py`); the live feed
 hub is `scraper/api/websocket.py::JobStreamHub`.
 
 `GET /health` returns `503` while the scraper is starting and never queries the
@@ -94,6 +94,26 @@ client-side concern, not something the API enforces.
 |---|---|---|
 | GET | `/api/articles/{article_id}` | Article detail: current fields (price, watermarks, status, etc.), `history` (prior title/price snapshots, most recent first; `recorded_at` is when that old value took effect), and `appears_in` (every search/job this article is linked to, via the `search_articles` table; each entry carries `search_id`, `provider`, `job_id`, `query_text`, `search_status` and `last_seen_at`, the time the article was last seen in that search). Times are server-local, without a zone. `404` if the id doesn't exist. |
 | GET | `/api/articles/{article_id}/preview` | `{"image_url": <string\|null>}`: the product page's Open Graph image. The first call fetches the product page; the result is cached in `articles` for 30 days, or 7 days when no image was found. Add `?cached_only=true` to answer only from the stored result, even when it has expired: the store page is never fetched and nothing is written, and the image is `null` when none is stored. `404` if the id doesn't exist. |
+
+## Deals
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/deals?kind=drops&days=7&min_percent=5&store=&limit=12` | List of `{article_id, provider, title, price, old_price, percent_below}`, largest percentage first; equal percentages by newest `article_id`. |
+
+| Parameter | Values |
+|---|---|
+| `kind` | `drops` (default): the latest price change is a drop dated within `days`; `old_price` is the price before it. `lowest`: the price is the lowest recorded, however old; `old_price` is the highest recorded. |
+| `days` | 1-90, default 7. Only `drops` uses it. A later title change does not move a drop's date. A drop with no known date is left out. |
+| `min_percent` | 0-100, default 5. Compared with the unrounded percentage, inclusive. The price must be strictly below `old_price`, also with 0. |
+| `store` | `az`, `ml`, `lv` or `ph`; empty or omitted for all. Any other value returns `400`. |
+| `limit` | 1-50, default 12. |
+
+`percent_below` is positive, rounded to one decimal. Both kinds list only
+products that are `active` and also `active` in at least one enabled search.
+Products priced at 0, or whose highest recorded price is over 1,000,000
+(placeholder prices), are left out. Times already saved in another time zone are
+not converted. An unknown `kind` or an out-of-range number returns `422`.
 
 ## Notification rule shape
 
