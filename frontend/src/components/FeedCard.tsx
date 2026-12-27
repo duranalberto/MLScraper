@@ -2,20 +2,12 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 import clsx from 'clsx'
 import { usePreviewImage } from '../hooks/usePreviewImage'
+import { formatPrice } from '../lib/formatPrice'
 import { StatusIndicator } from './StatusIndicator'
 import type { ArticleSummaryOut } from '../api/types'
 
 export interface FeedCardProps {
   article: ArticleSummaryOut
-}
-
-const CURRENCY_FORMATTER = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: 'USD',
-})
-
-function formatPrice(value: number): string {
-  return CURRENCY_FORMATTER.format(value)
 }
 
 /** A simple "photo" glyph with a diagonal slash through it, used by the no-preview

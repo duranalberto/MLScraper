@@ -95,7 +95,7 @@ describe('FeedCard', () => {
 
     renderCard(ARTICLE)
 
-    expect(screen.getByText('$999.99')).toBeInTheDocument()
+    expect(screen.getByText('$999.99 MXN')).toBeInTheDocument()
     expect(screen.queryByText('%')).not.toBeInTheDocument()
   })
 
@@ -108,8 +108,8 @@ describe('FeedCard', () => {
 
     renderCard({ ...ARTICLE, price: 850, previous_price: 1000, percent_change: -15 })
 
-    expect(screen.getByText('$1,000.00')).toBeInTheDocument()
-    expect(screen.getByText('$850.00')).toBeInTheDocument()
+    expect(screen.getByText('$1,000.00 MXN')).toBeInTheDocument()
+    expect(screen.getByText('$850.00 MXN')).toBeInTheDocument()
     expect(screen.getByText('-15%')).toHaveClass('text-ok')
   })
 
@@ -158,8 +158,8 @@ describe('FeedCard', () => {
 
     renderCard({ ...ARTICLE, previous_price: 1000, percent_change: null })
 
-    expect(screen.queryByText('$1,000.00')).not.toBeInTheDocument()
-    expect(screen.getByText('$999.99')).toBeInTheDocument()
+    expect(screen.queryByText('$1,000.00 MXN')).not.toBeInTheDocument()
+    expect(screen.getByText('$999.99 MXN')).toBeInTheDocument()
   })
 
   it('links the image and the title to the internal article detail page', () => {

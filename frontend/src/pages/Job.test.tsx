@@ -369,7 +369,7 @@ describe('Job page live feed', () => {
     })
 
     await waitFor(() => {
-      expect(screen.getByText('$42.00')).toBeInTheDocument()
+      expect(screen.getByText('$42.00 MXN')).toBeInTheDocument()
     })
 
     const section = screen.getByRole('region', { name: 'Job results' })

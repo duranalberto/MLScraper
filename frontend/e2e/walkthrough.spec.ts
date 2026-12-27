@@ -195,14 +195,14 @@ test.describe('Home -> Store -> Job -> Article walkthrough', () => {
 
     // Job results render from the fixture page.
     await expect(page.getByText('Nintendo Switch OLED')).toBeVisible()
-    await expect(page.getByText('$299.99')).toBeVisible()
+    await expect(page.getByText('$299.99 MXN')).toBeVisible()
 
     // The Job/FeedCard row only links out to the article's external `url`
     // (see `ArticleRow` in `src/pages/Job.tsx`) — there's no in-app link to
     // the article detail page yet, so navigate there directly instead.
     await page.goto(`/articles/${ARTICLE_ID}`)
     await expect(page.getByRole('heading', { name: 'Nintendo Switch OLED' })).toBeVisible()
-    await expect(page.getByText('$299.99', { exact: true })).toBeVisible()
+    await expect(page.getByText('$299.99 MXN', { exact: true })).toBeVisible()
     await expect(page.getByText('History')).toBeVisible()
     await expect(page.getByText('Tracked by')).toBeVisible()
     await expect(page.getByText(/az.*Nintendo Switch/)).toBeVisible()
@@ -299,7 +299,7 @@ test.describe('Live WebSocket message mid-session', () => {
 
     // New row appears with no page reload/refetch.
     await expect(page.getByText('Nintendo Switch Joy-Con Pair')).toBeVisible()
-    await expect(page.getByText('$59.99')).toBeVisible()
+    await expect(page.getByText('$59.99 MXN')).toBeVisible()
     // The original row is still there too (splice-in, not a replace).
     await expect(page.getByText('Nintendo Switch OLED')).toBeVisible()
 

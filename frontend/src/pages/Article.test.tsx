@@ -77,16 +77,16 @@ describe('Article page', () => {
     expect(await screen.findByRole('heading', { name: 'Xbox Series X Console' })).toBeInTheDocument()
 
     // Price block (initial_price and highest_price are both 499.99 here)
-    expect(screen.getByText('$399.99')).toBeInTheDocument()
-    expect(screen.getAllByText('$499.99').length).toBe(2)
-    expect(screen.getByText('$379.99')).toBeInTheDocument()
+    expect(screen.getByText('$399.99 MXN')).toBeInTheDocument()
+    expect(screen.getAllByText('$499.99 MXN').length).toBe(2)
+    expect(screen.getByText('$379.99 MXN')).toBeInTheDocument()
 
     // Article status (appears once for the article itself, once more for the
     // "active" appears_in row below)
     expect(screen.getAllByText('active').length).toBeGreaterThanOrEqual(1)
 
     // History entries: one price-only, one title-only
-    expect(screen.getByText('Price: $399.99')).toBeInTheDocument()
+    expect(screen.getByText('Price: $399.99 MXN')).toBeInTheDocument()
     expect(screen.getByText('Title: Xbox Series X Console (New)')).toBeInTheDocument()
 
     // Tracked-by rows with job links and statuses

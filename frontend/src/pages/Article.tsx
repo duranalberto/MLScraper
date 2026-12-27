@@ -7,6 +7,7 @@ import { LoadingSkeleton } from '../components/LoadingSkeleton'
 import { StatusIndicator } from '../components/StatusIndicator'
 import { PreviewImage } from '../components/PreviewImage'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
+import { formatPrice } from '../lib/formatPrice'
 
 /**
  * Article detail page.
@@ -34,15 +35,6 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle'
  * `StatusIndicator kind="article"`. So each row below also uses
  * `kind="article"`, matching `FeedCard`.
  */
-
-const CURRENCY_FORMATTER = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: 'USD',
-})
-
-function formatPrice(value: number): string {
-  return CURRENCY_FORMATTER.format(value)
-}
 
 function formatDate(value: string): string {
   const date = new Date(value)
