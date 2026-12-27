@@ -103,6 +103,7 @@ export interface ArticleAppearsInOut {
   job_id: string
   query_text: string | null
   search_status: string
+  last_seen_at: string
 }
 
 export interface ArticleHistoryEntryOut {

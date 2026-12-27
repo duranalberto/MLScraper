@@ -97,6 +97,7 @@ class ArticleAppearsInOut(BaseModel):
     job_id: str
     query_text: Optional[str] = None
     search_status: str
+    last_seen_at: str
 
 
 class ArticleHistoryEntryOut(BaseModel):

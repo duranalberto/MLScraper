@@ -45,7 +45,7 @@ client-side concern, not something the API enforces.
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/api/articles/{article_id}` | Article detail: current fields (price, watermarks, status, etc.), `history` (prior title/price snapshots, most recent first), and `appears_in` (every search/job this article is linked to, via the `search_articles` table). `404` if the id doesn't exist. |
+| GET | `/api/articles/{article_id}` | Article detail: current fields (price, watermarks, status, etc.), `history` (prior title/price snapshots, most recent first; `recorded_at` is when that old value took effect), and `appears_in` (every search/job this article is linked to, via the `search_articles` table; each entry carries `search_id`, `provider`, `job_id`, `query_text`, `search_status` and `last_seen_at`, the time the article was last seen in that search). Times are server-local, without a zone. `404` if the id doesn't exist. |
 | GET | `/api/articles/{article_id}/preview` | `{"image_url": <string\|null>}`: the product page's Open Graph image. The first call fetches the product page; the result is cached in `articles` for 30 days, or 7 days when no image was found. `404` if the id doesn't exist. |
 
 ## Notification rule shape

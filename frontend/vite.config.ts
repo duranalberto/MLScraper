@@ -15,6 +15,8 @@ export default defineConfig({
     // them as unit tests.
     exclude: [...configDefaults.exclude, 'e2e/**'],
     env: {
+      // Fixed and not UTC, so tests can tell local time from UTC on any machine.
+      TZ: 'America/Mexico_City',
       // Absolute so `fetch()` resolves without a browser `document` base URL.
       VITE_API_BASE_URL: 'http://localhost',
     },

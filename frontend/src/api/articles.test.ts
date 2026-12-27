@@ -28,6 +28,7 @@ const ARTICLE: ArticleDetailOut = {
       job_id: 'xbox-series-x',
       query_text: 'xbox series x',
       search_status: 'active',
+      last_seen_at: '2026-11-18T10:00:00Z',
     },
   ],
 }

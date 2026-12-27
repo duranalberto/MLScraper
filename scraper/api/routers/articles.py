@@ -62,6 +62,7 @@ def get_article(article_id: int) -> ArticleDetailOut:
                 job_id=str(row["job_id"]),
                 query_text=row.get("query_text"),
                 search_status=str(row["search_status"]),
+                last_seen_at=str(row["last_seen_at"]),
             )
             for row in appears_in
         ],

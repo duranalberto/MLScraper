@@ -153,6 +153,7 @@ const articleDetail: ArticleDetailOut = {
       job_id: JOB_ID,
       query_text: 'Nintendo Switch',
       search_status: 'active',
+      last_seen_at: '2026-11-18T10:00:00Z',
     },
   ],
 }
@@ -171,6 +172,7 @@ async function mockReadRoutes(page: import('@playwright/test').Page) {
     fulfillJson(route, jobResultsPage),
   )
   await page.route(`**/api/articles/${ARTICLE_ID}`, (route) => fulfillJson(route, articleDetail))
+  await page.route('**/api/articles/*/preview', (route) => fulfillJson(route, { image_url: null }))
 }
 
 test.describe('Home -> Store -> Job -> Article walkthrough', () => {
@@ -191,7 +193,7 @@ test.describe('Home -> Store -> Job -> Article walkthrough', () => {
     // Store -> Job
     await page.getByRole('button', { name: 'Nintendo Switch' }).click()
     await expect(page).toHaveURL(`/stores/${STORE_KEY}/jobs/${JOB_ID}`)
-    await expect(page.getByRole('heading', { name: 'Nintendo Switch' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Nintendo Switch', exact: true })).toBeVisible()
 
     // Job results render from the fixture page.
     await expect(page.getByText('Nintendo Switch OLED')).toBeVisible()
@@ -203,7 +205,9 @@ test.describe('Home -> Store -> Job -> Article walkthrough', () => {
     await page.goto(`/articles/${ARTICLE_ID}`)
     await expect(page.getByRole('heading', { name: 'Nintendo Switch OLED' })).toBeVisible()
     await expect(page.getByText('$299.99 MXN', { exact: true })).toBeVisible()
-    await expect(page.getByText('History')).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Price history', exact: true })).toBeVisible()
+    await expect(page.getByRole('slider', { name: 'Price history' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'History', exact: true })).toBeVisible()
     await expect(page.getByText('Tracked by')).toBeVisible()
     await expect(page.getByText(/az.*Nintendo Switch/)).toBeVisible()
   })
@@ -304,6 +308,8 @@ test.describe('Live WebSocket message mid-session', () => {
     await expect(page.getByText('Nintendo Switch OLED')).toBeVisible()
 
     // Batched live-region announcement (Job.tsx's ANNOUNCEMENT_BATCH_WINDOW_MS).
-    await expect(page.getByRole('status')).toHaveText('1 new result')
+    // Preview placeholders are also statuses, so pick the announcement by its text.
+    const announcement = page.getByRole('status').filter({ hasText: /new result/ })
+    await expect(announcement).toHaveText('1 new result')
   })
 })

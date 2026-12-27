@@ -406,6 +406,7 @@ class ArticlesApiTests(ApiTestCase):
         self.assertEqual(body["history"][0]["title"], "Original title")
         self.assertEqual(len(body["appears_in"]), 1)
         self.assertEqual(body["appears_in"][0]["job_id"], "job-1")
+        self.assertEqual(body["appears_in"][0]["last_seen_at"], "2026-01-01T00:00:00Z")
 
     def test_article_detail_404_for_unknown_id(self) -> None:
         response = self.client.get("/api/articles/9999")

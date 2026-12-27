@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useParams, Link } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { getArticle } from '../api/articles'
@@ -6,8 +7,12 @@ import { EmptyState } from '../components/EmptyState'
 import { LoadingSkeleton } from '../components/LoadingSkeleton'
 import { StatusIndicator } from '../components/StatusIndicator'
 import { PreviewImage } from '../components/PreviewImage'
+import { PriceChart } from '../components/PriceChart'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
+import { formatDate } from '../lib/formatDate'
 import { formatPrice } from '../lib/formatPrice'
+import { buildPriceSeries, lastSeenAt, parseApiDate, seriesEnd } from '../lib/priceSeries'
+import { priceVerdict } from '../lib/priceVerdict'
 
 /**
  * Article detail page.
@@ -36,10 +41,10 @@ import { formatPrice } from '../lib/formatPrice'
  * `kind="article"`, matching `FeedCard`.
  */
 
-function formatDate(value: string): string {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleString()
+function formatDateTime(value: string): string {
+  const at = parseApiDate(value)
+  if (Number.isNaN(at)) return value
+  return new Date(at).toLocaleString()
 }
 
 function articleQueryKey(articleId: number | null) {
@@ -52,7 +57,7 @@ function HistoryRow({ entry }: { entry: ArticleHistoryEntryOut }) {
 
   return (
     <li className="flex flex-col gap-0.5 border-b border-border px-4 py-3 text-sm last:border-b-0">
-      <span className="text-xs text-muted">{formatDate(entry.recorded_at)}</span>
+      <span className="text-xs text-muted">{formatDateTime(entry.recorded_at)}</span>
       {hasPrice ? (
         <span className="text-fg">Price: {formatPrice(entry.price as number)}</span>
       ) : null}
@@ -89,6 +94,9 @@ export default function Article() {
 
   useDocumentTitle(articleQuery.data?.title ?? 'Article')
 
+  // Read once, so re-rendering doesn't move the end of the price graph.
+  const [now] = useState(() => Date.now())
+
   if (!isValidId) {
     return <EmptyState title="Invalid article" description="This article link isn't valid." />
   }
@@ -121,6 +129,8 @@ export default function Article() {
   }
 
   const article = articleQuery.data
+  const series = buildPriceSeries(article)
+  const lastSeen = article.status === 'active' ? null : lastSeenAt(article.appears_in)
 
   return (
     <div className="flex flex-col gap-6">
@@ -140,15 +150,25 @@ export default function Article() {
             {article.url}
           </a>
         </div>
-        <span className="shrink-0">
+        <div className="flex shrink-0 flex-col gap-1 sm:items-end">
           <StatusIndicator kind="article" status={article.status} />
-        </span>
+          {lastSeen !== null ? (
+            <span className="text-xs text-muted">
+              Last seen {formatDate(lastSeen)}
+            </span>
+          ) : null}
+        </div>
       </div>
 
       <dl className="grid grid-cols-2 gap-4 rounded-md border border-border p-4 sm:grid-cols-4">
         <div className="flex flex-col gap-1">
           <dt className="text-xs text-faint">Current price</dt>
-          <dd className="text-sm font-semibold text-fg">{formatPrice(article.price)}</dd>
+          <dd className="text-sm font-semibold text-fg">
+            <span>{formatPrice(article.price)}</span>
+            <span className="mt-0.5 block text-xs font-normal text-muted">
+              {priceVerdict(article.price, article.lowest_price, article.highest_price)}
+            </span>
+          </dd>
         </div>
         <div className="flex flex-col gap-1">
           <dt className="text-xs text-faint">Initial price</dt>
@@ -160,7 +180,7 @@ export default function Article() {
             {formatPrice(article.lowest_price)}
             {article.lowest_price_at ? (
               <span className="mt-0.5 block text-xs font-normal text-muted">
-                ({formatDate(article.lowest_price_at)})
+                ({formatDateTime(article.lowest_price_at)})
               </span>
             ) : null}
           </dd>
@@ -171,12 +191,23 @@ export default function Article() {
             {formatPrice(article.highest_price)}
             {article.highest_price_at ? (
               <span className="mt-0.5 block text-xs font-normal text-muted">
-                ({formatDate(article.highest_price_at)})
+                ({formatDateTime(article.highest_price_at)})
               </span>
             ) : null}
           </dd>
         </div>
       </dl>
+
+      <section className="flex flex-col gap-2">
+        <h2 className="text-base font-medium text-fg">Price history</h2>
+        {/* Keyed so the chosen range and point don't carry over between articles. */}
+        <PriceChart
+          key={article.article_id}
+          series={series}
+          end={seriesEnd(article, series, now)}
+          hasUndatedChanges={article.lowest_price !== article.highest_price}
+        />
+      </section>
 
       <section className="flex flex-col gap-2">
         <h2 className="text-base font-medium text-fg">History</h2>
