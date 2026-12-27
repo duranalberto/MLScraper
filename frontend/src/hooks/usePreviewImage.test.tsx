@@ -85,4 +85,31 @@ describe('usePreviewImage', () => {
     expect(result.current.imageUrl).toBeUndefined()
     expect(result.current.isError).toBe(true)
   })
+
+  it('keeps cached-only results apart from the normal query', async () => {
+    server.use(
+      http.get('http://localhost/api/articles/:articleId/preview', ({ request }) => {
+        const cachedOnly = new URL(request.url).searchParams.get('cached_only') === 'true'
+        return HttpResponse.json({
+          image_url: cachedOnly ? 'https://example.com/cached.jpg' : null,
+        })
+      }),
+    )
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    )
+
+    const normal = renderHook(() => usePreviewImage(46), { wrapper })
+    await waitFor(() => expect(normal.result.current.isLoading).toBe(false))
+    expect(normal.result.current.imageUrl).toBeUndefined()
+
+    const cachedOnly = renderHook(() => usePreviewImage(46, { cachedOnly: true }), { wrapper })
+    await waitFor(() => expect(cachedOnly.result.current.isLoading).toBe(false))
+    expect(cachedOnly.result.current.imageUrl).toBe('https://example.com/cached.jpg')
+    expect(cachedOnly.result.current.isError).toBe(false)
+  })
 })

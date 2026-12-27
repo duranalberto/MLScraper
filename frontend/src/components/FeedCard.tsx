@@ -8,6 +8,8 @@ import type { ArticleSummaryOut } from '../api/types'
 
 export interface FeedCardProps {
   article: ArticleSummaryOut
+  /** Show only previews already stored on the server; never makes the server contact a store. */
+  cachedPreviewOnly?: boolean
 }
 
 /** A simple "photo" glyph with a diagonal slash through it, used by the no-preview
@@ -72,8 +74,10 @@ function NoPreviewFallback() {
   )
 }
 
-export function FeedCard({ article }: FeedCardProps) {
-  const { imageUrl, isLoading, isError } = usePreviewImage(article.article_id)
+export function FeedCard({ article, cachedPreviewOnly = false }: FeedCardProps) {
+  const { imageUrl, isLoading, isError } = usePreviewImage(article.article_id, {
+    cachedOnly: cachedPreviewOnly,
+  })
   const [imgFailed, setImgFailed] = useState(false)
 
   const showFallback = isError || !imageUrl || imgFailed

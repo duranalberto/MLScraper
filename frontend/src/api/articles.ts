@@ -6,7 +6,18 @@ export function getArticle(articleId: number): Promise<ArticleDetailOut> {
   return apiGet<ArticleDetailOut>(`/api/articles/${articleId}`)
 }
 
-/** GET /api/articles/{article_id}/preview */
-export function getArticlePreview(articleId: number): Promise<ArticlePreviewOut> {
-  return apiGet<ArticlePreviewOut>(`/api/articles/${articleId}/preview`)
+/**
+ * GET /api/articles/{article_id}/preview
+ *
+ * With `cachedOnly`, the server answers from its stored preview only and never
+ * contacts the store (`cached_only=true`).
+ */
+export function getArticlePreview(
+  articleId: number,
+  options: { cachedOnly?: boolean } = {},
+): Promise<ArticlePreviewOut> {
+  return apiGet<ArticlePreviewOut>(
+    `/api/articles/${articleId}/preview`,
+    options.cachedOnly ? { cached_only: true } : undefined,
+  )
 }

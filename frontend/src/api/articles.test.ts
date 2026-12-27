@@ -2,7 +2,7 @@ import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { server } from '../test/server'
 import { ApiError } from './client'
-import { getArticle } from './articles'
+import { getArticle, getArticlePreview } from './articles'
 import type { ArticleDetailOut } from './types'
 
 const ARTICLE: ArticleDetailOut = {
@@ -62,5 +62,37 @@ describe('getArticle', () => {
     const error = await getArticle(42).catch((e) => e)
     expect(error).toBeInstanceOf(ApiError)
     expect((error as ApiError).status).toBe(503)
+  })
+})
+
+describe('getArticlePreview', () => {
+  it('sends no query parameter unless cachedOnly is requested', async () => {
+    const requestedUrls: string[] = []
+    server.use(
+      http.get('http://localhost/api/articles/42/preview', ({ request }) => {
+        requestedUrls.push(request.url)
+        return HttpResponse.json({ image_url: null })
+      }),
+    )
+    await getArticlePreview(42)
+    await getArticlePreview(42, { cachedOnly: false })
+    expect(requestedUrls).toEqual([
+      'http://localhost/api/articles/42/preview',
+      'http://localhost/api/articles/42/preview',
+    ])
+  })
+
+  it('sends cached_only=true when cachedOnly is true', async () => {
+    let requestedUrl = ''
+    server.use(
+      http.get('http://localhost/api/articles/42/preview', ({ request }) => {
+        requestedUrl = request.url
+        return HttpResponse.json({ image_url: 'https://example.com/preview.jpg' })
+      }),
+    )
+    await expect(getArticlePreview(42, { cachedOnly: true })).resolves.toEqual({
+      image_url: 'https://example.com/preview.jpg',
+    })
+    expect(new URL(requestedUrl).searchParams.get('cached_only')).toBe('true')
   })
 })

@@ -193,4 +193,32 @@ describe('FeedCard', () => {
     expect(externalLink).toHaveAttribute('target', '_blank')
     expect(externalLink).toHaveAttribute('rel', 'noreferrer')
   })
+
+  it('does not ask for cached-only previews by default', () => {
+    mockedUsePreviewImage.mockReturnValue({
+      imageUrl: 'https://example.com/preview.jpg',
+      isLoading: false,
+      isError: false,
+    })
+
+    renderCard(ARTICLE)
+
+    expect(mockedUsePreviewImage).toHaveBeenCalledWith(10, { cachedOnly: false })
+  })
+
+  it('passes cachedPreviewOnly through to the preview hook', () => {
+    mockedUsePreviewImage.mockReturnValue({
+      imageUrl: undefined,
+      isLoading: false,
+      isError: true,
+    })
+
+    render(
+      <MemoryRouter>
+        <FeedCard article={ARTICLE} cachedPreviewOnly />
+      </MemoryRouter>,
+    )
+
+    expect(mockedUsePreviewImage).toHaveBeenCalledWith(10, { cachedOnly: true })
+  })
 })

@@ -824,6 +824,88 @@ class ArticlesApiTests(ApiTestCase):
         self.assertEqual(second_response.json()["image_url"], "https://example.test/first.jpg")
         second_mock.assert_not_awaited()
 
+    def test_article_preview_cached_only_without_cache_never_fetches(self) -> None:
+        search = self.backend.upsert_search(
+            provider="az", job_id="job-3", storage_path="az/job-3.json"
+        )
+        article_id, _, _ = self.backend.insert_or_get_article(
+            provider="az",
+            identifier="ASIN3",
+            title="Title",
+            price=100.0,
+            initial_price=100.0,
+            lowest_price=100.0,
+            lowest_price_at=None,
+            highest_price=100.0,
+            highest_price_at=None,
+            url="https://example.test/item3",
+            status="active",
+            hold_misses=0,
+            created_at="2026-01-01T00:00:00Z",
+            last_updated="2026-01-01T00:00:00Z",
+            last_fetched_epoch=0.0,
+            search_id=search.id,
+            search_status="active",
+            search_hold_misses=0,
+        )
+
+        mock_fetch = AsyncMock(return_value="https://example.test/og.jpg")
+        with patch("scraper.api.routers.articles.fetch_og_image", mock_fetch):
+            response = self.client.get(f"/api/articles/{article_id}/preview?cached_only=true")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"image_url": None})
+        mock_fetch.assert_not_awaited()
+
+        image_url, checked_at = self.backend.get_article_preview(article_id)
+        self.assertIsNone(image_url)
+        self.assertIsNone(checked_at)
+
+    def test_article_preview_cached_only_returns_expired_cached_image(self) -> None:
+        search = self.backend.upsert_search(
+            provider="az", job_id="job-4", storage_path="az/job-4.json"
+        )
+        article_id, _, _ = self.backend.insert_or_get_article(
+            provider="az",
+            identifier="ASIN4",
+            title="Title",
+            price=100.0,
+            initial_price=100.0,
+            lowest_price=100.0,
+            lowest_price_at=None,
+            highest_price=100.0,
+            highest_price_at=None,
+            url="https://example.test/item4",
+            status="active",
+            hold_misses=0,
+            created_at="2026-01-01T00:00:00Z",
+            last_updated="2026-01-01T00:00:00Z",
+            last_fetched_epoch=0.0,
+            search_id=search.id,
+            search_status="active",
+            search_hold_misses=0,
+        )
+        expired_checked_at = "2020-01-01T00:00:00"
+        self.backend.set_article_preview(
+            article_id, "https://example.test/cached.jpg", checked_at=expired_checked_at
+        )
+
+        mock_fetch = AsyncMock(return_value="https://example.test/fresh.jpg")
+        with patch("scraper.api.routers.articles.fetch_og_image", mock_fetch):
+            response = self.client.get(f"/api/articles/{article_id}/preview?cached_only=true")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["image_url"], "https://example.test/cached.jpg")
+        mock_fetch.assert_not_awaited()
+
+        image_url, checked_at = self.backend.get_article_preview(article_id)
+        self.assertEqual(image_url, "https://example.test/cached.jpg")
+        self.assertEqual(checked_at, expired_checked_at)
+
+    def test_article_preview_cached_only_404_for_unknown_id(self) -> None:
+        response = self.client.get("/api/articles/9999/preview?cached_only=true")
+        self.assertEqual(response.status_code, 404)
+
 
 class JobStreamWebSocketTests(ApiTestCase):
     def test_connecting_and_disconnecting_manages_the_hub_subscription(self) -> None:

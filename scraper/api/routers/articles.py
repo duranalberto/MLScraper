@@ -70,13 +70,29 @@ def get_article(article_id: int) -> ArticleDetailOut:
 
 
 @router.get("/{article_id}/preview", response_model=ArticlePreviewOut)
-def get_article_preview(article_id: int) -> ArticlePreviewOut:
+def get_article_preview(article_id: int, cached_only: bool = False) -> ArticlePreviewOut:
+    """Return the product's preview image, fetching the store page only when needed.
+
+    Args:
+        article_id: Identifier of the article to preview.
+        cached_only: When true, answer from the stored preview alone (even if it
+            has expired) and never contact the store.
+
+    Returns:
+        The preview image URL, or ``None`` when no image is known.
+
+    Raises:
+        HTTPException: 404 when no article has ``article_id``.
+    """
     backend = require_backend()
     article = backend.get_article(article_id)
     if article is None:
         raise HTTPException(status_code=404, detail=f"No article with id {article_id}.")
 
     image_url, checked_at = backend.get_article_preview(article_id)
+    if cached_only:
+        return ArticlePreviewOut(image_url=image_url)
+
     is_cache_hit = False
     if checked_at is not None:
         try:

@@ -13,14 +13,22 @@ export interface UsePreviewImageResult {
  * same browsing session. */
 const STALE_TIME_MS = 5 * 60 * 1000
 
-async function fetchPreviewImage(articleId: number): Promise<string | null> {
-  const { image_url } = await getArticlePreview(articleId)
+export interface UsePreviewImageOptions {
+  /** Answer only from the server's stored preview, without contacting the store. */
+  cachedOnly?: boolean
+}
+
+async function fetchPreviewImage(articleId: number, cachedOnly: boolean): Promise<string | null> {
+  const { image_url } = await getArticlePreview(articleId, { cachedOnly })
   return image_url
 }
 
 /**
  * Fetches a link-preview image for `articleId` via our own backend
  * (`GET /api/articles/{article_id}/preview`).
+ *
+ * With `cachedOnly`, the result is cached under its own query key, so a "no
+ * image" answer there never hides an image fetched by the normal query.
  *
  * `isError` semantics (deliberately a single flag, not a separate
  * `hasImage`): a thrown/rejected request (network failure, 404, etc.) and a
@@ -32,10 +40,16 @@ async function fetchPreviewImage(articleId: number): Promise<string | null> {
  * -erroneous "no image" state from a hard failure they'd handle identically
  * anyway.
  */
-export function usePreviewImage(articleId: number): UsePreviewImageResult {
+export function usePreviewImage(
+  articleId: number,
+  options: UsePreviewImageOptions = {},
+): UsePreviewImageResult {
+  const cachedOnly = options.cachedOnly ?? false
   const { data, isLoading, isError } = useQuery({
-    queryKey: ['preview-image', articleId],
-    queryFn: () => fetchPreviewImage(articleId),
+    queryKey: cachedOnly
+      ? ['preview-image', articleId, 'cached-only']
+      : ['preview-image', articleId],
+    queryFn: () => fetchPreviewImage(articleId, cachedOnly),
     enabled: Number.isFinite(articleId),
     staleTime: STALE_TIME_MS,
   })
