@@ -1,11 +1,13 @@
-"""Article endpoint: detail, price/title history, and every job it appears in."""
+"""Article endpoints: title search, detail, history and every job it appears in."""
 
 from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timedelta
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import StringConstraints
 
 from scraper.api.deps import require_backend
 from scraper.api.schemas import (
@@ -13,6 +15,7 @@ from scraper.api.schemas import (
     ArticleDetailOut,
     ArticleHistoryEntryOut,
     ArticlePreviewOut,
+    ArticleSearchOut,
 )
 from utils.og_image import fetch_og_image
 
@@ -20,6 +23,37 @@ router = APIRouter(prefix="/api/articles", tags=["articles"])
 
 _PREVIEW_SUCCESS_TTL = timedelta(days=30)
 _PREVIEW_FAILURE_TTL = timedelta(days=7)
+
+
+# Declared before "/{article_id}", which would otherwise capture "search".
+@router.get("/search", response_model=list[ArticleSearchOut])
+def search_articles(
+    q: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=2, max_length=100), Query()
+    ],
+    limit: Annotated[int, Query(ge=1, le=20)] = 10,
+) -> list[ArticleSearchOut]:
+    """Find saved products by title, without contacting any store.
+
+    Args:
+        q: Words that must all be in the title, separated by whitespace.
+        limit: Maximum number of products.
+
+    Returns:
+        Matching products, current ones first, then by newest update.
+    """
+    rows = require_backend().search_articles_by_title(q.split(), limit=limit)
+    return [
+        ArticleSearchOut(
+            article_id=int(row["article_id"]),
+            provider=str(row["provider"]),
+            title=str(row["title"]),
+            price=float(row["price"]),
+            is_current=bool(row["is_current"]),
+            last_seen_at=row["last_seen_at"],
+        )
+        for row in rows
+    ]
 
 
 @router.get("/{article_id}", response_model=ArticleDetailOut)

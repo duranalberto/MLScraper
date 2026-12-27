@@ -93,8 +93,29 @@ client-side concern, not something the API enforces.
 
 | Method | Path | Notes |
 |---|---|---|
+| GET | `/api/articles/search?q=&limit=10` | Saved products whose title matches `q`; see below. No store is contacted. |
 | GET | `/api/articles/{article_id}` | Article detail: current fields (price, watermarks, status, etc.), `history` (prior title/price snapshots, most recent first; `recorded_at` is when that old value took effect), and `appears_in` (every search/job this article is linked to, via the `search_articles` table; each entry carries `search_id`, `provider`, `job_id`, `query_text`, `search_status` and `last_seen_at`, the time the article was last seen in that search). Times are server-local, without a zone. `404` if the id doesn't exist. |
 | GET | `/api/articles/{article_id}/preview` | `{"image_url": <string\|null>}`: the product page's Open Graph image. The first call fetches the product page; the result is cached in `articles` for 30 days, or 7 days when no image was found. Add `?cached_only=true` to answer only from the stored result, even when it has expired: the store page is never fetched and nothing is written, and the image is `null` when none is stored. `404` if the id doesn't exist. |
+
+### Title search
+
+`GET /api/articles/search` returns a list of
+`{article_id, provider, title, price, is_current, last_seen_at}`.
+
+| Parameter | Values |
+|---|---|
+| `q` | Required. 2-100 characters after trimming. Split on whitespace; every word must be in the title, in any order, also as part of a longer word. Characters such as `%` and `_` match literally. |
+| `limit` | 1-20, default 10. |
+
+`is_current` is true when the product is `active` and also `active` in at least
+one enabled search. `last_seen_at` is the newest time any job saw the product,
+including turned-off ones, as stored (local time without a time zone), or `null`.
+Current products come first, then the most recently updated, then the newest
+`article_id`. An out-of-range value returns `422`.
+
+Case and accents depend on the database. MariaDB ignores both (`edicion` finds
+`Edición`). SQLite ignores case only for unaccented letters and never ignores
+accents.
 
 ## Deals
 

@@ -1222,6 +1222,191 @@ class DealsApiTests(ApiTestCase):
                 self.assertEqual(self.client.get("/api/deals", params=params).status_code, 422)
 
 
+class ArticleSearchApiTests(ApiTestCase):
+    """``GET /api/articles/search``."""
+
+    MAY = "2026-05-10 09:00:00"
+    JUNE = "2026-06-10 09:00:00"
+    TODAY = "2026-12-27 09:00:00"
+
+    def _search(self, job_id: str = "on") -> int:
+        return self.backend.upsert_search(
+            provider="az", job_id=job_id, storage_path=f"az/{job_id}.json"
+        ).id
+
+    def _product(
+        self,
+        title: str,
+        *,
+        price: float = 100.0,
+        status: str = "active",
+        job_id: str | None = "on",
+        created_at: str = "2026-01-01 00:00:00",
+        last_updated: str | None = MAY,
+    ) -> int:
+        """Store a product, or add ``job_id`` to the one already stored as ``title``."""
+        article_id, _, _ = self.backend.insert_or_get_article(
+            provider="az",
+            identifier=title,
+            title=title,
+            price=price,
+            initial_price=price,
+            lowest_price=price,
+            lowest_price_at=None,
+            highest_price=price,
+            highest_price_at=None,
+            url="https://example.test/item",
+            status=status,
+            hold_misses=0,
+            created_at=created_at,
+            last_updated=last_updated,
+            last_fetched_epoch=0.0,
+            search_id=None if job_id is None else self._search(job_id),
+        )
+        return article_id
+
+    def _find(self, q: str, **params: object) -> list[dict]:
+        response = self.client.get("/api/articles/search", params={"q": q, **params})
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def _ids(self, q: str, **params: object) -> list[int]:
+        return [row["article_id"] for row in self._find(q, **params)]
+
+    def test_row_fields(self) -> None:
+        article_id = self._product("Consola Nintendo Switch OLED", price=6499.5)
+
+        self.assertEqual(
+            self._find("nintendo"),
+            [
+                {
+                    "article_id": article_id,
+                    "provider": "az",
+                    "title": "Consola Nintendo Switch OLED",
+                    "price": 6499.5,
+                    "is_current": True,
+                    "last_seen_at": self.MAY,
+                }
+            ],
+        )
+
+    def test_words_match_in_any_order_case_and_as_parts_of_words(self) -> None:
+        article_id = self._product("Consola Nintendo Switch OLED")
+
+        for q in ("switch nintendo", "SWITCH", "nint", "  switch \t  nintendo  "):
+            with self.subTest(q=q):
+                self.assertEqual(self._ids(q), [article_id])
+
+    def test_every_word_must_match(self) -> None:
+        self._product("Consola Nintendo Switch OLED")
+
+        self.assertEqual(self._find("nintendo xbox"), [])
+
+    def test_wildcards_and_the_escape_character_match_literally(self) -> None:
+        cases = (
+            ("100%", "Funda 100% algodón", "Funda 1000 piezas"),
+            ("a_b", "a_b", "axb"),
+            ("c!d", "c!d", "cd"),
+            ("e\\f", "e\\f", "ef"),
+            ("d'or", "Perfume d'or", "Perfume dor"),
+        )
+        for q, literal, other in cases:
+            with self.subTest(q=q):
+                article_id = self._product(literal)
+                self._product(other)
+
+                self.assertEqual(self._ids(q), [article_id])
+
+    def test_a_current_product_comes_before_a_newer_finished_one(self) -> None:
+        current = self._product("switch current")
+        finished = self._product("switch finished", status="finished", last_updated=self.TODAY)
+
+        rows = self._find("switch")
+
+        self.assertEqual(
+            [(row["article_id"], row["is_current"]) for row in rows],
+            [(current, True), (finished, False)],
+        )
+
+    def test_a_product_of_a_turned_off_search_is_not_current(self) -> None:
+        current = self._product("switch current")
+        old = self._product("switch old", job_id="off", last_updated=self.TODAY)
+        self.backend.mark_unlisted_searches_disabled({"az/on.json"})
+
+        rows = self._find("switch")
+
+        self.assertEqual(
+            [(row["article_id"], row["is_current"], row["last_seen_at"]) for row in rows],
+            [(current, True, self.MAY), (old, False, self.TODAY)],
+        )
+
+    def test_a_product_in_no_search_has_no_last_sighting(self) -> None:
+        self._product("switch alone", job_id=None)
+
+        (row,) = self._find("switch")
+
+        self.assertEqual((row["is_current"], row["last_seen_at"]), (False, None))
+
+    def test_newest_update_first_then_newest_id(self) -> None:
+        newest = self._product("switch newest", last_updated=self.TODAY)
+        never_updated = self._product("switch new", created_at=self.JUNE, last_updated=None)
+        older = self._product("switch older")
+        older_too = self._product("switch older too")
+
+        self.assertEqual(self._ids("switch"), [newest, never_updated, older_too, older])
+
+    def test_a_product_in_two_searches_is_listed_once(self) -> None:
+        article_id = self._product("switch")
+        self._product("switch", job_id="also-on", last_updated=self.TODAY)
+
+        rows = self._find("switch")
+
+        self.assertEqual(
+            [(row["article_id"], row["last_seen_at"]) for row in rows],
+            [(article_id, self.TODAY)],
+        )
+
+    def test_last_sighting_includes_turned_off_searches(self) -> None:
+        self._product("switch")
+        self._product("switch", job_id="off", last_updated=self.TODAY)
+        self.backend.mark_unlisted_searches_disabled({"az/on.json"})
+
+        (row,) = self._find("switch")
+
+        self.assertEqual((row["is_current"], row["last_seen_at"]), (True, self.TODAY))
+
+    def test_limit_defaults_to_ten(self) -> None:
+        for index in range(12):
+            self._product(f"switch {index}")
+
+        self.assertEqual(len(self._ids("switch")), 10)
+        self.assertEqual(len(self._ids("switch", limit=3)), 3)
+        self.assertEqual(len(self._ids("switch", limit=20)), 12)
+
+    def test_length_is_checked_after_trimming(self) -> None:
+        self.assertEqual(self._find("  ab  "), [])
+        self.assertEqual(self._find(f"  {'a' * 100}  "), [])
+
+    def test_bad_parameters_are_rejected(self) -> None:
+        cases: tuple[dict[str, object], ...] = (
+            {},
+            {"q": " a "},
+            {"q": "a" * 101},
+            {"q": "switch", "limit": 0},
+            {"q": "switch", "limit": 21},
+        )
+        for params in cases:
+            with self.subTest(params=params):
+                response = self.client.get("/api/articles/search", params=params)
+
+                self.assertEqual(response.status_code, 422, response.text)
+
+    def test_the_backend_finds_nothing_without_words(self) -> None:
+        self._product("switch")
+
+        self.assertEqual(self.backend.search_articles_by_title([]), [])
+
+
 class ArticlesApiTests(ApiTestCase):
     def test_article_detail_includes_history_and_appears_in(self) -> None:
         search = self.backend.upsert_search(

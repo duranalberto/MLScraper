@@ -116,6 +116,22 @@ class ArticlesPageOut(BaseModel):
     next_cursor: Optional[str] = None
 
 
+class ArticleSearchOut(BaseModel):
+    """One product found by title.
+
+    ``is_current`` means the product is active, and active in a search that is
+    turned on. ``last_seen_at`` is the newest sighting in any search, as stored
+    (local time without a zone).
+    """
+
+    article_id: int
+    provider: str
+    title: str
+    price: float
+    is_current: bool
+    last_seen_at: Optional[str] = None
+
+
 class ArticleAppearsInOut(BaseModel):
     search_id: int
     provider: str

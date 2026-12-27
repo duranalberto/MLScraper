@@ -474,6 +474,21 @@ class PersistenceBackend(Protocol):
         """
         ...
 
+    def search_articles_by_title(
+        self,
+        words: Sequence[str],
+        *,
+        limit: int = 10,
+    ) -> list[dict[str, Any]]:
+        """Return products whose title contains every word, current ones first.
+
+        Words match literally, in any order. Each row has ``article_id``,
+        ``provider``, ``title``, ``price``, ``is_current`` (active, and active
+        in an enabled search) and ``last_seen_at``, the newest in any search or
+        ``None``. No words give no rows.
+        """
+        ...
+
     def list_search_articles_page(
         self,
         search_id: int,

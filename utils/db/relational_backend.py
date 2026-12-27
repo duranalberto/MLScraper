@@ -770,6 +770,57 @@ class RelationalPersistenceBackend(ABC):
             )
             return [_to_dict(r) for r in cursor.fetchall()]
 
+    def search_articles_by_title(
+        self,
+        words: Sequence[str],
+        *,
+        limit: int = 10,
+    ) -> list[dict[str, Any]]:
+        """Return products whose title contains every word, current ones first.
+
+        Args:
+            words: Parts of the title to match literally, in any order. Repeats
+                that differ only in case count once.
+            limit: Maximum number of rows.
+
+        Returns:
+            Rows with ``article_id``, ``provider``, ``title``, ``price``,
+            ``is_current`` (active, and active in an enabled search) and
+            ``last_seen_at`` (the newest in any search, or ``None``). Current
+            products come first, then by newest update. Empty without words.
+        """
+        distinct = {word.lower(): word for word in words}.values()
+        if not distinct:
+            return []
+        self.ensure_schema()
+        p = self._dialect.placeholder
+        # "!" escapes the LIKE wildcards, and itself, so every word is literal text.
+        patterns = [
+            "%" + word.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
+            for word in distinct
+        ]
+        where = [f"a.title LIKE {p} ESCAPE '!'"] * len(patterns)
+
+        with self._transaction() as cursor:
+            cursor.execute(
+                f"""
+                SELECT a.id AS article_id, a.provider, a.title, a.price,
+                       CASE WHEN a.status = 'active'
+                                 AND EXISTS (SELECT 1 {_ACTIVE_MEMBERSHIPS})
+                            THEN 1 ELSE 0 END AS is_current,
+                       (SELECT MAX(sa.last_seen_at) FROM search_articles sa
+                        WHERE sa.article_id = a.id) AS last_seen_at
+                FROM articles a
+                WHERE {" AND ".join(where)}
+                ORDER BY is_current DESC,
+                         COALESCE(a.last_updated, a.created_at) DESC,
+                         a.id DESC
+                LIMIT {p}
+                """,
+                [*patterns, limit],
+            )
+            return [_to_dict(r) for r in cursor.fetchall()]
+
     def _upsert_search_article_cursor(
         self,
         cursor: Any,
