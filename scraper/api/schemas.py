@@ -46,6 +46,11 @@ class StoreOut(BaseModel):
     resolved_schedule_interval_seconds: float
     check_times: Optional[list[str]] = None
     check_timezone: Optional[str] = None
+    enabled_job_count: int
+    blocked_job_count: int
+    last_checked_at: Optional[str] = None
+    paused_until: Optional[str] = None
+    pause_covers_all: bool = False
 
 
 class StoreDetailOut(StoreOut):

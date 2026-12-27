@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import unittest
-from datetime import time
+from datetime import datetime, time
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
@@ -682,6 +682,198 @@ class JobFloorApiTests(ApiTestCase):
         self.assertEqual(importances(), [None, None])
         self.resolver.set_job_rule(self.search_id, JobRule("low", check_every=2))
         self.assertEqual(importances(), ["low", "low"])
+
+
+def _epoch(clock: str) -> float:
+    """Return the Unix time of ``HH:MM[:SS[.f]]`` UTC on 2026-12-27."""
+    return datetime.fromisoformat(f"2026-12-27T{clock}+00:00").timestamp()
+
+
+def _utc(clock: str) -> str:
+    return f"2026-12-27T{clock}+00:00"
+
+
+class StoreHealthApiTests(ApiTestCase):
+    """Store health fields on the list and detail responses; the clock reads 12:00 UTC."""
+
+    FIELDS = (
+        "job_count",
+        "enabled_job_count",
+        "blocked_job_count",
+        "last_checked_at",
+        "paused_until",
+        "pause_covers_all",
+    )
+
+    def setUp(self) -> None:
+        super().setUp()
+        clock = patch("scraper.api.routers.stores.time", return_value=_epoch("12:00"))
+        clock.start()
+        self.addCleanup(clock.stop)
+
+    def _search(
+        self,
+        job_id: str,
+        *,
+        provider: str = "az",
+        last_status: str | None = None,
+        synced_at: str = "2026-12-27 05:00:00",
+    ) -> int:
+        search_id = self.backend.upsert_search(
+            provider=provider, job_id=job_id, storage_path=f"{provider}/{job_id}.json"
+        ).id
+        if last_status is not None:
+            self.backend.flush_search_cycle(
+                search_id=search_id,
+                is_first_run=False,
+                last_status=last_status,
+                blocked_reason=None,
+                last_synced_at=synced_at,
+                memberships=[],
+            )
+        return search_id
+
+    def _disable_all_but(self, *job_ids: str) -> None:
+        self.backend.mark_unlisted_searches_disabled(
+            {f"az/{job_id}.json" for job_id in job_ids}, provider="az"
+        )
+
+    def _pause(self, search_id: int, until: str, *, provider: str = "az") -> None:
+        self.backend.record_block(
+            provider=provider,
+            search_id=search_id,
+            reason="captcha",
+            base_seconds=_epoch(until),
+            max_seconds=_epoch(until),
+            now=0.0,
+        )
+
+    def health(self, store_key: str = "az") -> dict:
+        """Return the health fields, checked to be equal on the list and the detail."""
+        rows = self.client.get("/api/stores").json()
+        listed = next(row for row in rows if row["store_key"] == store_key)
+        detail = self.client.get(f"/api/stores/{store_key}").json()
+        fields = {name: listed[name] for name in self.FIELDS}
+        self.assertEqual({name: detail[name] for name in self.FIELDS}, fields)
+        return fields
+
+    def assert_pause(self, paused_until: str | None, covers_all: bool) -> None:
+        body = self.health()
+        self.assertEqual(
+            (body["paused_until"], body["pause_covers_all"]), (paused_until, covers_all)
+        )
+
+    def test_counts_only_enabled_searches_as_enabled_or_blocked(self) -> None:
+        self._search("blocked", last_status="blocked")
+        self._search("ok", last_status="ok")
+        self._search("off", last_status="blocked")
+        self._disable_all_but("blocked", "ok")
+
+        body = self.health()
+
+        self.assertEqual(
+            (body["job_count"], body["enabled_job_count"], body["blocked_job_count"]), (3, 2, 1)
+        )
+
+    def test_last_checked_at_is_the_newest_stored_string_of_an_enabled_search(self) -> None:
+        self._search("old", last_status="ok", synced_at="2026-12-27 01:00:00.000001")
+        self._search("new", last_status="ok", synced_at="2026-12-27 02:00:00.500000")
+        self._search("off", last_status="ok", synced_at="2026-12-27 03:00:00")
+        self._search("never")
+        self._disable_all_but("old", "new", "never")
+
+        self.assertEqual(self.health()["last_checked_at"], "2026-12-27 02:00:00.500000")
+
+    def test_store_without_searches_reports_no_health(self) -> None:
+        self.assertEqual(
+            self.health(),
+            {
+                "job_count": 0,
+                "enabled_job_count": 0,
+                "blocked_job_count": 0,
+                "last_checked_at": None,
+                "paused_until": None,
+                "pause_covers_all": False,
+            },
+        )
+
+    def test_store_row_pauses_every_search(self) -> None:
+        self._search("a")
+        self._search("b")
+        self._pause(0, "14:00")
+
+        self.assert_pause(_utc("14:00:00"), True)
+
+    def test_store_row_counts_without_enabled_searches(self) -> None:
+        self._search("off")
+        self._disable_all_but()
+        self._pause(0, "14:00")
+
+        self.assert_pause(_utc("14:00:00"), True)
+
+    def test_one_paused_search_of_two_does_not_cover_all(self) -> None:
+        self._pause(self._search("a"), "14:00")
+        self._search("b")
+
+        self.assert_pause(_utc("14:00:00"), False)
+
+    def test_searches_paused_until_the_same_time_cover_all(self) -> None:
+        self._pause(self._search("a"), "14:00")
+        self._pause(self._search("b"), "14:00")
+
+        self.assert_pause(_utc("14:00:00"), True)
+
+    def test_searches_paused_until_different_times_do_not_cover_all(self) -> None:
+        self._pause(self._search("a"), "14:00")
+        self._pause(self._search("b"), "18:00")
+
+        self.assert_pause(_utc("18:00:00"), False)
+
+    def test_later_search_pause_outlasts_the_store_row(self) -> None:
+        self._pause(self._search("a"), "18:00")
+        self._search("b")
+        self._pause(0, "14:00")
+
+        self.assert_pause(_utc("18:00:00"), False)
+
+    def test_later_store_row_outlasts_every_search_pause(self) -> None:
+        self._pause(self._search("a"), "14:00")
+        self._search("b")
+        self._pause(0, "18:00")
+
+        self.assert_pause(_utc("18:00:00"), True)
+
+    def test_ends_tenths_of_a_second_apart_cover_all_and_round_up(self) -> None:
+        self._pause(self._search("a"), "14:00:00.200")
+        self._pause(self._search("b"), "14:00:00.600")
+
+        self.assert_pause(_utc("14:00:01"), True)
+
+    def test_ends_on_both_sides_of_a_whole_second_cover_all(self) -> None:
+        self._pause(self._search("a"), "14:00:00.900")
+        self._pause(self._search("b"), "14:00:01.200")
+
+        self.assert_pause(_utc("14:00:02"), True)
+
+    def test_expired_rows_and_rows_ending_now_are_ignored(self) -> None:
+        self._pause(self._search("a"), "11:00")
+        self._pause(0, "12:00")
+
+        self.assert_pause(None, False)
+
+    def test_pause_of_a_disabled_search_is_ignored(self) -> None:
+        self._search("on")
+        self._pause(self._search("off"), "14:00")
+        self._disable_all_but("on")
+
+        self.assert_pause(None, False)
+
+    def test_pause_on_another_store_is_ignored(self) -> None:
+        self._search("a")
+        self._pause(0, "14:00", provider="lv")
+        self._pause(self._search("b", provider="lv"), "14:00", provider="lv")
+
+        self.assert_pause(None, False)
 
 
 class ArticlesApiTests(ApiTestCase):

@@ -5,6 +5,11 @@ Maps to the website's home page (store list) and store page.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+from math import ceil
+from time import time
+from typing import Any
+
 from fastapi import APIRouter, HTTPException
 
 from scraper.api.deps import check_time_fields, ensure_store_seeded, require_backend
@@ -17,6 +22,7 @@ from scraper.api.schemas import (
 )
 from shared.settings.resolver import get_settings_resolver
 from shared.stores import STORE_DISPLAY_NAMES
+from utils.db import PersistenceBackend
 
 router = APIRouter(prefix="/api/stores", tags=["stores"])
 
@@ -36,6 +42,47 @@ def _notification_rules_out(store_key: str) -> list[NotificationRuleOut]:
     ]
 
 
+def _health_fields(backend: PersistenceBackend, store_key: str) -> dict[str, Any]:
+    """Return the job count and health fields shared by the list and the detail.
+
+    Args:
+        backend: Persistence backend holding the searches and cooldowns.
+        store_key: Store being described.
+
+    Returns:
+        The ``job_count``, ``enabled_job_count``, ``blocked_job_count``,
+        ``last_checked_at``, ``paused_until`` and ``pause_covers_all`` fields.
+    """
+    searches = backend.list_searches_by_provider(store_key)
+    enabled = [search for search in searches if search.is_enabled]
+    now = time()
+    # Active pause ends in whole seconds, rounded up so none appears to end early.
+    pauses = {
+        row.search_id: ceil(row.blocked_until_epoch)
+        for row in backend.list_block_cooldowns(store_key)
+        if row.blocked_until_epoch > now
+    }
+    store_end = pauses.get(0, 0)
+    search_ends = [max(pauses.get(search.id, 0), store_end) for search in enabled]
+    paused_until = max([store_end, *search_ends])
+    covers_all = False
+    if paused_until:
+        # One second of slack: rows refused in one cycle can straddle a second.
+        covers_all = all(end >= paused_until - 1 for end in search_ends)
+    return {
+        "job_count": len(searches),
+        "enabled_job_count": len(enabled),
+        "blocked_job_count": sum(search.last_status == "blocked" for search in enabled),
+        "last_checked_at": max(
+            (search.last_synced_at for search in enabled if search.last_synced_at), default=None
+        ),
+        "paused_until": (
+            datetime.fromtimestamp(paused_until, timezone.utc).isoformat() if paused_until else None
+        ),
+        "pause_covers_all": covers_all,
+    }
+
+
 @router.get("", response_model=list[StoreOut])
 def list_stores() -> list[StoreOut]:
     backend = require_backend()
@@ -50,9 +97,9 @@ def list_stores() -> list[StoreOut]:
                 store_key=store_key,
                 display_name=display_name,
                 is_enabled=store.is_enabled,
-                job_count=len(backend.list_searches_by_provider(store_key)),
                 resolved_schedule_interval_seconds=resolver.get_schedule_interval(store_key),
                 **check_time_fields(store_key),
+                **_health_fields(backend, store_key),
             )
         )
     return out
@@ -69,9 +116,9 @@ def get_store(store_key: str) -> StoreDetailOut:
         store_key=store_key,
         display_name=store.display_name,
         is_enabled=store.is_enabled,
-        job_count=len(backend.list_searches_by_provider(store_key)),
         resolved_schedule_interval_seconds=resolver.get_schedule_interval(store_key),
         **check_time_fields(store_key),
+        **_health_fields(backend, store_key),
         schedule_interval_seconds_override=store.schedule_interval_seconds,
         notification_rules=_notification_rules_out(store_key),
     )

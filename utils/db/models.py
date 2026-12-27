@@ -328,6 +328,10 @@ class PersistenceBackend(Protocol):
         """Return the cooldown row for ``(provider, search_id)``, expired or not."""
         ...
 
+    def list_block_cooldowns(self, provider: str) -> list[BlockCooldownRecord]:
+        """Return every cooldown row of ``provider``, expired or not."""
+        ...
+
     def record_block(
         self,
         *,

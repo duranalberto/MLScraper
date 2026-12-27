@@ -18,9 +18,22 @@ No endpoint requires authentication. The Dev Container publishes the app on
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/api/stores` | Lists the 4 canonical stores (`az`, `ml`, `lv`, `ph`), seeding a `stores` row for any not yet created. Each entry has `job_count` (disabled jobs included), `resolved_schedule_interval_seconds` (store override > system default), and `check_times` (`["HH:MM", ...]`) with `check_timezone`, both `null` while an interval is in effect. With check times, the resolved interval is 86400 divided by their number. |
+| GET | `/api/stores` | Lists the 4 canonical stores (`az`, `ml`, `lv`, `ph`), seeding a `stores` row for any not yet created. Each entry has `job_count` (disabled jobs included), `resolved_schedule_interval_seconds` (store override > system default), and `check_times` (`["HH:MM", ...]`) with `check_timezone`, both `null` while an interval is in effect. With check times, the resolved interval is 86400 divided by their number. Each entry also has the [store health](#store-health) fields. |
 | GET | `/api/stores/{store_key}` | Store detail: the same fields plus `schedule_interval_seconds_override` (the raw store-level override, `null` if unset) and the resolved `notification_rules` for `new_item` and `price_drop`. |
 | PATCH | `/api/stores/{store_key}/settings` | Body: `{"schedule_interval_seconds": <int|null>, "notification_rules": [{"event_type", "mode", "threshold_percent"?, "channel_kind"?, "channel_config"?, "is_enabled"?}]}`. Any field left out of the body is untouched; `schedule_interval_seconds: null` explicitly clears the store override. An unknown `event_type` returns `400`. Returns the updated store detail. |
+
+### Store health
+
+Both store reads and the settings PATCH report these. Only enabled jobs count
+toward them, except in `job_count`.
+
+| Field | Meaning |
+|---|---|
+| `enabled_job_count` | Enabled jobs. |
+| `blocked_job_count` | Enabled jobs whose `last_status` is `blocked`. |
+| `last_checked_at` | Newest `last_synced_at` of the enabled jobs, or `null`. It is the stored string, the app's local time without a time zone. |
+| `paused_until` | Latest end of an active block cooldown, of the whole store or of an enabled job, or `null`. UTC with offset, rounded up to a whole second (`2026-12-27T20:09:00+00:00`). |
+| `pause_covers_all` | `true` when every enabled job is paused until `paused_until`, allowing one second between their ends. Also `true` for a store-wide cooldown with no enabled jobs. `false` when `paused_until` is `null`. |
 
 ## Jobs (searches)
 

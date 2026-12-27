@@ -47,6 +47,15 @@ export interface StoreOut {
   /** Daily check times; `null` while an interval is in effect. */
   check_times?: string[] | null
   check_timezone?: string | null
+  enabled_job_count?: number
+  /** Enabled searches whose last check was blocked. */
+  blocked_job_count?: number
+  /** Newest check of an enabled search, without a time zone. */
+  last_checked_at?: string | null
+  /** End of the latest active pause, UTC with offset. */
+  paused_until?: string | null
+  /** Every enabled search is paused until `paused_until`. */
+  pause_covers_all?: boolean
 }
 
 export interface StoreDetailOut extends StoreOut {

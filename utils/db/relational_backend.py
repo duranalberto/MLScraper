@@ -84,6 +84,18 @@ def _to_dict(row: Any) -> dict[str, Any]:
     return row if isinstance(row, dict) else dict(row)
 
 
+def _to_block_cooldown(row: Any) -> BlockCooldownRecord:
+    """Return the record for one ``block_cooldowns`` row."""
+    d_row = _to_dict(row)
+    return BlockCooldownRecord(
+        provider=str(d_row["provider"]),
+        search_id=int(d_row["search_id"]),
+        reason=str(d_row["reason"]),
+        consecutive_blocks=int(d_row["consecutive_blocks"]),
+        blocked_until_epoch=float(d_row["blocked_until_epoch"]),
+    )
+
+
 class RelationalPersistenceBackend(ABC):
     """Dialect-parameterized base shared by the MySQL and SQLite backends."""
 
@@ -938,21 +950,26 @@ class RelationalPersistenceBackend(ABC):
             (provider_key, search_id),
         )
         row = cursor.fetchone()
-        if not row:
-            return None
-        d_row = _to_dict(row)
-        return BlockCooldownRecord(
-            provider=str(d_row["provider"]),
-            search_id=int(d_row["search_id"]),
-            reason=str(d_row["reason"]),
-            consecutive_blocks=int(d_row["consecutive_blocks"]),
-            blocked_until_epoch=float(d_row["blocked_until_epoch"]),
-        )
+        return _to_block_cooldown(row) if row else None
 
     def get_block_cooldown(self, provider: str, search_id: int) -> BlockCooldownRecord | None:
         self.ensure_schema()
         with self._transaction() as cursor:
             return self._select_block_cooldown(cursor, normalize_provider_key(provider), search_id)
+
+    def list_block_cooldowns(self, provider: str) -> list[BlockCooldownRecord]:
+        self.ensure_schema()
+        p = self._dialect.placeholder
+        with self._transaction() as cursor:
+            cursor.execute(
+                f"""
+                SELECT provider, search_id, reason, consecutive_blocks, blocked_until_epoch
+                FROM block_cooldowns
+                WHERE provider = {p}
+                """,
+                (normalize_provider_key(provider),),
+            )
+            return [_to_block_cooldown(row) for row in cursor.fetchall()]
 
     def record_block(
         self,
