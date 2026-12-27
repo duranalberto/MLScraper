@@ -29,13 +29,37 @@ No endpoint requires authentication. The Dev Container publishes the app on
 | GET | `/api/stores/{store_key}/jobs` | Every job (search) under a store, including those no longer in `config/jobs.yaml`, with `article_count`, the resolved schedule interval (Settings page > `jobs.yaml` `overrides.schedule` > importance level > store), `check_times`, `check_timezone` and `importance` (the job's level name, or `null`) for each. |
 | GET | `/api/jobs/{search_id}` | Job detail: resolved config (merged job -> store -> system), `check_times`, `check_timezone`, `importance`, `is_first_run`, `last_synced_at`, `last_status`, and the resolved `notification_rules`. `404` if the id doesn't exist. |
 | PATCH | `/api/jobs/{search_id}/settings` | Same body shape as the store settings PATCH, scoped to this job. A `schedule_interval_seconds` lower than the store's resolved interval returns `400` with a message naming the minimum, and nothing in the request is written. `null` always clears. |
-| GET | `/api/jobs/{search_id}/results?cursor=&limit=20` | Keyset-paginated article listing, newest (`last_seen_at`, then `article_id`) first. Each item includes `previous_price` and `percent_change`, `null` when the price never changed. `limit` is 1-100, default 20. The response's `next_cursor` is an opaque string; pass it back as `cursor` for the next page, or omit/`null` it for the first/last page. |
+| GET | `/api/jobs/{search_id}/results?cursor=&limit=20&sort=recent&availability=all` | Paginated article listing. Each item includes `previous_price` and `percent_change`, `null` when the price never changed. `limit` is 1-100, default 20. See [Sorting, filtering and pages](#sorting-filtering-and-pages) for `sort`, `availability` and `cursor`. |
 | WS | `/api/jobs/{search_id}/stream` | Live feed: every new/updated article for this job is pushed as JSON the moment it's scraped, **regardless of notification rules** — this is what makes a job's notifications "silent" (no Telegram push) without hiding anything from the website. The connection only receives; it ignores anything the client sends. |
+
+### Sorting, filtering and pages
+
+| `sort` | Order |
+|---|---|
+| `recent` (default) | Newest `last_seen_at` first, then `article_id`. |
+| `drop` | Largest percentage drop from the last recorded price first. Items without a drop follow, newest `article_id` first. |
+| `price_asc` | Lowest current price first; equal prices by newest `article_id`. |
+| `price_desc` | Highest current price first; equal prices by newest `article_id`. |
+
+`availability` is `all` (default) or `available`, which keeps only items whose
+status in this search is `active` or `on_hold`.
+
+The response's `next_cursor` is an opaque string: pass it back as `cursor`, with
+the same `sort` and `availability`, for the next page. It is `null` on the last
+page. `recent` uses keyset pagination. The other sorts use offset pagination, so
+their pages can shift while prices or statuses change: an item can appear twice
+or be skipped between two requests.
+
+- `400`: the cursor is malformed, comes from another `sort`, or (for offset
+  sorts) from another `availability`. The message is `This page link has expired.
+  Reload the results.`
+- `422`: unknown `sort` or `availability` value, or `limit` out of range.
 
 ### Pagination and the live feed together
 
 The server never hides or expires rows: `GET .../results` always has the
-full history available via `cursor`. A page that wants a single
+full history available via `cursor` (with the default `availability=all`). A
+page that wants a single
 "news feed"-style view combines a `.../stream` subscription (prepend new
 items as they arrive) with `.../results` (infinite-scroll backwards through
 history) and caps how many rows it keeps rendered/mounted — that cap is a

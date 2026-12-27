@@ -37,12 +37,16 @@ from .models import (
     BlockCooldownRecord,
     NotificationEventRecord,
     NotificationRuleRecord,
+    ResultsAvailability,
+    ResultsSort,
     ScrapeRunRecord,
     SearchArticleState,
     SearchRecord,
     StoreRecord,
     StoreSnapshot,
+    _decode_offset_cursor,
     _decode_page_cursor,
+    _encode_offset_cursor,
     _encode_page_cursor,
     _json_dumps_compact,
     row_to_notification_rule_record,
@@ -50,6 +54,25 @@ from .models import (
     row_to_store_record,
 )
 from .schema import normalize_provider_key
+
+# Every order ends on the article id, so ties keep the same order between pages.
+_RESULTS_ORDER_BY: dict[ResultsSort, str] = {
+    "recent": "sa.last_seen_at DESC, sa.article_id DESC",
+    "drop": (
+        "CASE WHEN prev.price > 0 AND prev.price > a.price "
+        "THEN (prev.price - a.price) / prev.price ELSE 0 END DESC, a.id DESC"
+    ),
+    "price_asc": "a.price ASC, a.id DESC",
+    "price_desc": "a.price DESC, a.id DESC",
+}
+
+# The newest history row with a price holds the price before the current one.
+_PREVIOUS_PRICE_JOIN = """
+    LEFT JOIN article_history prev ON prev.id = (
+        SELECT MAX(h.id) FROM article_history h
+        WHERE h.article_id = a.id AND h.price IS NOT NULL
+    )
+"""
 
 
 def _to_dict(row: Any) -> dict[str, Any]:
@@ -553,19 +576,34 @@ class RelationalPersistenceBackend(ABC):
         *,
         cursor: str | None = None,
         limit: int = 20,
+        sort: ResultsSort = "recent",
+        availability: ResultsAvailability = "all",
     ) -> tuple[list[dict[str, Any]], str | None]:
         self.ensure_schema()
         p = self._dialect.placeholder
+        where = [f"sa.search_id = {p}"]
         params: list[Any] = [search_id]
-        where_cursor = ""
-        if cursor:
+        if availability == "available":
+            statuses = ("active", "on_hold")
+            where.append(f"sa.status IN ({self._dialect.placeholders(len(statuses))})")
+            params.extend(statuses)
+
+        join = _PREVIOUS_PRICE_JOIN if sort == "drop" else ""
+        offset = 0
+        offset_clause = ""
+        if sort == "recent" and cursor:
             last_seen_at, last_article_id = _decode_page_cursor(cursor)
-            where_cursor = (
-                f" AND (sa.last_seen_at < {p} "
-                f"OR (sa.last_seen_at = {p} AND sa.article_id < {p}))"
+            where.append(
+                f"(sa.last_seen_at < {p} OR (sa.last_seen_at = {p} AND sa.article_id < {p}))"
             )
             params.extend([last_seen_at, last_seen_at, last_article_id])
         params.append(limit + 1)
+        if sort != "recent":
+            if cursor:
+                offset = _decode_offset_cursor(cursor, sort, availability)
+            offset_clause = f" OFFSET {p}"
+            params.append(offset)
+
         with self._transaction() as db_cursor:
             db_cursor.execute(
                 f"""
@@ -573,21 +611,22 @@ class RelationalPersistenceBackend(ABC):
                        sa.article_id
                 FROM search_articles sa
                 JOIN articles a ON a.id = sa.article_id
-                WHERE sa.search_id = {p}{where_cursor}
-                ORDER BY sa.last_seen_at DESC, sa.article_id DESC
-                LIMIT {p}
+                {join}
+                WHERE {" AND ".join(where)}
+                ORDER BY {_RESULTS_ORDER_BY[sort]}
+                LIMIT {p}{offset_clause}
                 """,
                 params,
             )
             rows = [_to_dict(r) for r in db_cursor.fetchall()]
-        has_more = len(rows) > limit
+
         page = rows[:limit]
-        next_cursor = (
-            _encode_page_cursor(str(page[-1]["last_seen_at"]), int(page[-1]["article_id"]))
-            if has_more and page
-            else None
-        )
-        return page, next_cursor
+        if len(rows) <= limit or not page:
+            return page, None
+        if sort == "recent":
+            last = page[-1]
+            return page, _encode_page_cursor(str(last["last_seen_at"]), int(last["article_id"]))
+        return page, _encode_offset_cursor(sort, availability, offset + limit)
 
     def _upsert_search_article_cursor(
         self,

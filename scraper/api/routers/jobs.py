@@ -23,7 +23,7 @@ from scraper.api.schemas import (
 )
 from scraper.api.websocket import get_job_stream_hub
 from shared.settings.resolver import get_settings_resolver
-from utils.db import PersistenceBackend, SearchRecord
+from utils.db import PersistenceBackend, ResultsAvailability, ResultsSort, SearchRecord
 
 router = APIRouter(tags=["jobs"])
 
@@ -166,10 +166,19 @@ def get_job_results(
     search_id: int,
     cursor: str | None = Query(default=None),
     limit: int = Query(default=20, ge=1, le=100),
+    sort: ResultsSort = Query(default="recent"),
+    availability: ResultsAvailability = Query(default="all"),
 ) -> ArticlesPageOut:
     backend = require_backend()
     _get_search_or_404(backend, search_id)
-    rows, next_cursor = backend.list_search_articles_page(search_id, cursor=cursor, limit=limit)
+    try:
+        rows, next_cursor = backend.list_search_articles_page(
+            search_id, cursor=cursor, limit=limit, sort=sort, availability=availability
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400, detail="This page link has expired. Reload the results."
+        ) from exc
     items = []
     for row in rows:
         article_id = int(row["article_id"])

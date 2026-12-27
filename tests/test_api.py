@@ -228,6 +228,204 @@ class JobsApiTests(ApiTestCase):
         self.assertIsNone(single["percent_change"])
 
 
+class JobResultsSortTests(ApiTestCase):
+    """Sorting, availability filtering and cursors of ``GET /api/jobs/{id}/results``."""
+
+    SORTS = ("recent", "drop", "price_asc", "price_desc")
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.search_id = self.backend.upsert_search(
+            provider="az", job_id="job-1", storage_path="az/job-1.json"
+        ).id
+        # Two products share a price and a last-seen time, to exercise ties.
+        self.same_a = self._seed("same-a", [50.0], day=1, status="on_hold")
+        self.same_b = self._seed("same-b", [50.0], day=1)
+        # Older prices below the current one: only the newest recorded price counts.
+        self.drop50 = self._seed("drop50", [80.0, 200.0, 100.0], day=3)
+        # A smaller percentage but a larger amount than the 50% drop.
+        self.drop10 = self._seed("drop10", [2000.0, 1800.0], day=4)
+        self.rise = self._seed("rise", [80.0, 120.0], day=5, status="finished")
+        self.zero = self._seed("zero", [0.0, 30.0], day=6)
+        self.unchanged = self._seed("unchanged", [500.0], day=7)
+        # A newer title-only history row carries no price and must be skipped.
+        self._update(self.drop10, 1800.0, {"datetime": "2026-01-09T00:00:00Z", "title": "Old"})
+
+    def _seed(self, name: str, prices: list[float], *, day: int, status: str = "active") -> int:
+        """Insert a product and replay ``prices``, oldest first; the last one is current."""
+        seen_at = f"2026-01-0{day}T00:00:00Z"
+        article_id, _, _ = self.backend.insert_or_get_article(
+            provider="az",
+            identifier=name,
+            title=name,
+            price=prices[0],
+            initial_price=prices[0],
+            lowest_price=prices[0],
+            lowest_price_at=None,
+            highest_price=prices[0],
+            highest_price_at=None,
+            url=f"https://example.test/{name}",
+            status="active",
+            hold_misses=0,
+            created_at=seen_at,
+            last_updated=seen_at,
+            last_fetched_epoch=0.0,
+            search_id=self.search_id,
+            search_status=status,
+            search_hold_misses=0,
+        )
+        for old_price, new_price in zip(prices, prices[1:]):
+            self._update(article_id, new_price, {"datetime": seen_at, "price": old_price})
+        return article_id
+
+    def _update(self, article_id: int, price: float, history_entry: dict) -> None:
+        article = self.backend.get_article(article_id)
+        assert article is not None
+        self.backend.cas_update_article(
+            article_id=article_id,
+            new_title=article["title"],
+            new_price=price,
+            lowest_price=price,
+            lowest_price_at=None,
+            highest_price=price,
+            highest_price_at=None,
+            url=article["url"],
+            status="active",
+            hold_misses=0,
+            last_updated=article["last_updated"],
+            last_fetched_epoch=article["last_fetched_epoch"] + 1,
+            history_entry=history_entry,
+        )
+
+    def _get(self, **params: object):
+        return self.client.get(f"/api/jobs/{self.search_id}/results", params=params)
+
+    def _page(self, **params: object) -> tuple[list[int], str | None]:
+        response = self._get(**params)
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        return [row["article_id"] for row in body["items"]], body["next_cursor"]
+
+    def _ids(self, **params: object) -> list[int]:
+        return self._page(limit=100, **params)[0]
+
+    def test_every_sort_walks_every_product_once_in_order(self) -> None:
+        for sort in self.SORTS:
+            for availability, total in (("all", 7), ("available", 6)):
+                with self.subTest(sort=sort, availability=availability):
+                    expected = self._ids(sort=sort, availability=availability)
+                    seen: list[int] = []
+                    cursor = None
+                    for _ in range(10):  # safety bound against an infinite-loop bug
+                        ids, cursor = self._page(
+                            sort=sort,
+                            availability=availability,
+                            limit=2,
+                            **({"cursor": cursor} if cursor else {}),
+                        )
+                        seen.extend(ids)
+                        if cursor is None:
+                            break
+                    self.assertEqual(seen, expected)
+                    self.assertEqual(len(set(seen)), total)
+                    self.assertEqual(len(seen), total)
+
+    def test_drop_sort_puts_the_largest_percentage_drop_first(self) -> None:
+        self.assertEqual(
+            self._ids(sort="drop"),
+            [
+                self.drop50,
+                self.drop10,
+                self.unchanged,
+                self.zero,
+                self.rise,
+                self.same_b,
+                self.same_a,
+            ],
+        )
+
+    def test_price_sorts_break_ties_by_newest_id(self) -> None:
+        self.assertEqual(
+            self._ids(sort="price_asc"),
+            [
+                self.zero,
+                self.same_b,
+                self.same_a,
+                self.drop50,
+                self.rise,
+                self.unchanged,
+                self.drop10,
+            ],
+        )
+        self.assertEqual(
+            self._ids(sort="price_desc"),
+            [
+                self.drop10,
+                self.unchanged,
+                self.rise,
+                self.drop50,
+                self.same_b,
+                self.same_a,
+                self.zero,
+            ],
+        )
+
+    def test_available_hides_finished_products_and_keeps_on_hold_ones(self) -> None:
+        for sort in self.SORTS:
+            with self.subTest(sort=sort):
+                ids = self._ids(sort=sort, availability="available")
+                self.assertNotIn(self.rise, ids)
+                self.assertIn(self.same_a, ids)
+
+    def test_defaults_are_recent_and_all(self) -> None:
+        self.assertEqual(
+            self._page(limit=2), self._page(limit=2, sort="recent", availability="all")
+        )
+
+    def test_recent_cursor_works_with_another_availability(self) -> None:
+        _, cursor = self._page(limit=2)
+        ids, _ = self._page(limit=2, cursor=cursor, availability="available")
+        self.assertEqual(ids, [self.drop10, self.drop50])
+
+    def test_cursor_from_another_sort_or_availability_is_rejected(self) -> None:
+        cursors = {sort: self._page(sort=sort, limit=2)[1] for sort in self.SORTS}
+        for sort in self.SORTS:
+            for other, cursor in cursors.items():
+                if sort != other:
+                    with self.subTest(sort=sort, cursor_from=other):
+                        self.assertEqual(self._get(sort=sort, cursor=cursor).status_code, 400)
+        for sort in self.SORTS[1:]:
+            with self.subTest(sort=sort, availability="available"):
+                response = self._get(sort=sort, availability="available", cursor=cursors[sort])
+                self.assertEqual(response.status_code, 400)
+
+    def test_malformed_cursor_is_rejected(self) -> None:
+        huge = "9" * 30
+        for cursor in (
+            "garbage",
+            "x::y",
+            "x::5",
+            "2026-01-01T00:00:00Z::y",
+            f"2026-01-01T00:00:00Z::{huge}",
+            "drop:all:-1",
+            "drop:all:abc",
+            f"drop:all:{huge}",
+        ):
+            for sort in ("recent", "drop"):
+                with self.subTest(sort=sort, cursor=cursor):
+                    response = self._get(sort=sort, cursor=cursor)
+                    self.assertEqual(response.status_code, 400)
+                    self.assertEqual(
+                        response.json()["detail"],
+                        "This page link has expired. Reload the results.",
+                    )
+
+    def test_unknown_sort_or_availability_is_unprocessable(self) -> None:
+        for params in ({"sort": "bogus"}, {"availability": "bogus"}):
+            with self.subTest(**params):
+                self.assertEqual(self._get(**params).status_code, 422)
+
+
 class CheckTimesApiTests(ApiTestCase):
     FIELDS = ("check_times", "check_timezone")
     CHECKED = (["10:30", "20:30"], "America/Mexico_City")

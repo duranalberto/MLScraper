@@ -13,9 +13,12 @@ from dataclasses import dataclass, field
 from datetime import datetime as datetime_lib
 import json
 import os
-from typing import Any, Optional, Protocol, Sequence, runtime_checkable
+from typing import Any, Literal, Optional, Protocol, Sequence, runtime_checkable
 
 MAX_DB_HISTORY = 100
+
+ResultsSort = Literal["recent", "drop", "price_asc", "price_desc"]
+ResultsAvailability = Literal["all", "available"]
 
 
 # ---------------------------------------------------------------------------
@@ -444,13 +447,31 @@ class PersistenceBackend(Protocol):
         *,
         cursor: str | None = None,
         limit: int = 20,
+        sort: ResultsSort = "recent",
+        availability: ResultsAvailability = "all",
     ) -> tuple[list[dict[str, Any]], str | None]:
-        """Return a keyset-paginated page of articles for ``search_id``, newest first.
+        """Return one page of the articles found by ``search_id``.
 
-        Ordered by ``(last_seen_at, article_id)`` descending. ``cursor`` is the
-        opaque value returned alongside the previous page (``None`` for the
-        first page); the second tuple element is the cursor for the next
-        page, or ``None`` when there are no more rows.
+        Args:
+            search_id: The search whose articles are listed.
+            cursor: Opaque value returned with the previous page, or ``None``
+                for the first page.
+            limit: Maximum number of rows in the page.
+            sort: ``recent`` orders by last-seen time (keyset pagination).
+                ``drop`` orders by the largest percentage drop from the last
+                recorded price, ``price_asc`` and ``price_desc`` by current
+                price; these three use offset pagination. Ties go to the
+                newest article id.
+            availability: ``available`` keeps only articles whose status in this
+                search is ``active`` or ``on_hold``.
+
+        Returns:
+            The rows and the cursor for the next page, or ``None`` when there
+            are no more rows.
+
+        Raises:
+            ValueError: If ``cursor`` is malformed, or comes from another sort
+                or, for offset pagination, another availability.
         """
         ...
 
@@ -472,7 +493,26 @@ def _encode_page_cursor(last_seen_at: str, article_id: int) -> str:
 
 def _decode_page_cursor(cursor: str) -> tuple[str, int]:
     last_seen_at, _, article_id = cursor.rpartition("::")
-    return last_seen_at, int(article_id)
+    datetime_lib.fromisoformat(last_seen_at)  # raises ValueError if it is not a date
+    return last_seen_at, _decode_cursor_number(article_id)
+
+
+def _encode_offset_cursor(sort: str, availability: str, offset: int) -> str:
+    return f"{sort}:{availability}:{offset}"
+
+
+def _decode_offset_cursor(cursor: str, sort: str, availability: str) -> int:
+    prefix = f"{sort}:{availability}:"
+    if not cursor.startswith(prefix):
+        raise ValueError("Cursor belongs to another sort or availability.")
+    return _decode_cursor_number(cursor.removeprefix(prefix))
+
+
+def _decode_cursor_number(text: str) -> int:
+    # The length limit keeps the value inside a signed 64-bit database integer.
+    if not (text.isascii() and text.isdigit() and len(text) <= 18):
+        raise ValueError("Cursor does not end in a valid number.")
+    return int(text)
 
 
 def _json_loads_dict(raw: Any) -> dict[str, Any] | None:
