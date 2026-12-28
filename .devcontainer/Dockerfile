@@ -18,6 +18,7 @@ RUN apt-get update \
         git \
         jq \
         less \
+        libatomic1 \
         openssh-client \
         procps \
         ripgrep \
